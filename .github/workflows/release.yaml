@@ -2,17 +2,18 @@ name: Build and Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Versão da release (ex: v1.0.0)"
-        required: true
-        default: "v1.0.0"
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   release-windows:
@@ -20,40 +21,87 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check version and extract release notes
+        id: meta
+        shell: pwsh
+        env:
+          GH_REF: ${{ github.ref }}
+          GH_REF_NAME: ${{ github.ref_name }}
+          GH_EVENT_NAME: ${{ github.event_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $cargoRaw = Get-Content -LiteralPath "Cargo.toml" -Raw -Encoding UTF8
+          if ($cargoRaw -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
+            Write-Error "Versão não encontrada no Cargo.toml."
+            exit 1
+          }
+          $ver = $Matches[1].Trim()
+          $tag = if ($env:GH_REF -like "refs/tags/v*") { $env:GH_REF_NAME } else { "v$ver" }
+
+          $existingTag = git tag -l "$tag"
+          if ($existingTag -and $env:GH_EVENT_NAME -ne "workflow_dispatch" -and $env:GH_REF -notlike "refs/tags/v*") {
+            Write-Host "A release $tag já existe no GitHub. Nada a publicar para este push."
+            "should_release=false" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+
+          if (-not (Test-Path "assets/regirako.ico") -or -not (Test-Path "assets/background.mp4")) {
+            Write-Error "ERRO: A pasta 'assets/' (ícones e vídeos) precisa estar no repositório para compilar o .exe."
+            exit 1
+          }
+
+          $relRaw = if (Test-Path "RELEASES.md") { Get-Content -LiteralPath "RELEASES.md" -Raw -Encoding UTF8 } else { "" }
+          $sections = [regex]::Split($relRaw, '(?m)(?=^# )') | Where-Object { $_.Trim() -ne "" }
+
+          $escapedTag = [regex]::Escape($tag)
+          $escapedVer = [regex]::Escape($ver)
+          $matched = $sections | Where-Object { $_ -match "^#\s*(?:$escapedTag|$escapedVer)\b" } | Select-Object -First 1
+          if (-not $matched -and $sections.Count -gt 0) {
+            $matched = $sections[0]
+          }
+
+          if ($matched) {
+            $lines = $matched.Trim() -split "`r?`n"
+            $title = ($lines[0] -replace '^#\s*', '').Trim()
+            $body = if ($lines.Count -gt 1) { ($lines[1..($lines.Count - 1)] -join "`n").Trim() } else { "Atualização $tag de Regirako: Essential Pack." }
+          } else {
+            $title = "$tag — Regirako: Essential Pack"
+            $body = "Atualização $tag de Regirako: Essential Pack."
+          }
+
+          $bodyPath = Join-Path $env:RUNNER_TEMP "release_body.md"
+          Set-Content -LiteralPath $bodyPath -Value $body -Encoding UTF8
+
+          "should_release=true" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "title=$title" >> $env:GITHUB_OUTPUT
+          "body_path=$bodyPath" >> $env:GITHUB_OUTPUT
 
       - name: Setup Rust toolchain
+        if: steps.meta.outputs.should_release == 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
 
       - name: Build Portable EXE (Rust)
+        if: steps.meta.outputs.should_release == 'true'
         shell: cmd
         run: |
           cargo build --release
+          if errorlevel 1 exit /b 1
           if not exist portable mkdir portable
-          copy /Y "target\release\regirako-essencial-pack.exe" "portable\Regirako - Essencial Pack.exe"
-
-      - name: Extract Release Title and Notes from RELEASES.md
-        id: notes
-        shell: pwsh
-        run: |
-          $tag = if ("${{ github.event.inputs.tag }}" -ne "") { "${{ github.event.inputs.tag }}" } else { "${{ github.ref_name }}" }
-          $raw = Get-Content -LiteralPath "RELEASES.md" -Raw -Encoding UTF8
-          $sections = [regex]::Split($raw, '(?m)(?=^# )') | Where-Object { $_.Trim() -ne "" }
-          $match = $sections | Where-Object { $_ -match "^#\s+$([regex]::Escape($tag))\b" } | Select-Object -First 1
-          if (-not $match) { $match = $sections | Select-Object -First 1 }
-          $lines = $match -split "`r?`n"
-          $title = ($lines[0] -replace '^#\s*', '').Trim()
-          $body = ($lines[1..($lines.Length - 1)] -join "`n").Trim()
-          Set-Content -Path "release_body.md" -Value $body -Encoding UTF8
-          "tag=$tag" >> $env:GITHUB_OUTPUT
-          "title=$title" >> $env:GITHUB_OUTPUT
+          copy /Y "target\release\regirako-essential-pack.exe" "portable\Regirako - Essential Pack.exe"
 
       - name: Publish GitHub Release
+        if: steps.meta.outputs.should_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.notes.outputs.tag }}
-          name: ${{ steps.notes.outputs.title }}
-          body_path: release_body.md
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.title }}
+          body_path: ${{ steps.meta.outputs.body_path }}
           files: |
-            portable/Regirako - Essencial Pack.exe
+            portable/Regirako - Essential Pack.exe
