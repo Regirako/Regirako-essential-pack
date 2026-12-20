@@ -1,0 +1,1308 @@
+use crate::system::{
+    decode_console_bytes, is_real_pe_executable, open_external, run_command_hidden, CREATE_NO_WINDOW,
+};
+use regex::Regex;
+use reqwest::blocking::Client;
+use reqwest::header::{ACCEPT, ACCEPT_LANGUAGE, CONTENT_LENGTH, CONTENT_TYPE, ORIGIN, REFERER, USER_AGENT};
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::fs::{self, File};
+use std::io::{BufWriter, Read, Write};
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
+
+fn now_millis() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+fn estimate_ms(pkg: &str) -> u64 {
+    match pkg {
+        "directx" => 60_000,
+        "vcredist" => 240_000,
+        "netframework" => 360_000,
+        "xna" => 40_000,
+        "openal" => 20_000,
+        "java" => 80_000,
+        "dotnetsdk" => 480_000,
+        "store" => 180_000,
+        _ => 60_000,
+    }
+}
+
+fn build_http_client(timeout_secs: u64) -> Result<Client, String> {
+    Client::builder()
+        .timeout(Duration::from_secs(timeout_secs))
+        .use_native_tls()
+        .build()
+        .map_err(|e| format!("Falha ao inicializar cliente HTTP: {e}"))
+}
+
+fn download_file<F>(client: &Client, url: &str, dest: &Path, on_progress: F) -> Result<u64, String>
+where
+    F: Fn(u8),
+{
+    let mut resp = client
+        .get(url)
+        .header(USER_AGENT, BROWSER_UA)
+        .header(ACCEPT, "application/octet-stream,application/x-msdownload,*/*")
+        .send()
+        .map_err(|e| format!("Erro na requisição de download: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Download retornou status HTTP {}", resp.status()));
+    }
+
+    let total: u64 = resp
+        .headers()
+        .get(CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+
+    if let Some(parent) = dest.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+
+    let file = File::create(dest).map_err(|e| format!("Erro ao criar arquivo: {e}"))?;
+    let mut writer = BufWriter::new(file);
+    let mut buf = [0u8; 64 * 1024];
+    let mut received: u64 = 0;
+    let mut last_sent: i16 = -1;
+
+    loop {
+        let n = resp
+            .read(&mut buf)
+            .map_err(|e| format!("Erro durante download: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        writer
+            .write_all(&buf[..n])
+            .map_err(|e| format!("Erro ao gravar arquivo: {e}"))?;
+        received += n as u64;
+        if total > 0 {
+            let pct = (((received as f64) / (total as f64)) * 100.0)
+                .round()
+                .clamp(0.0, 100.0) as u8;
+            if (pct as i16) != last_sent {
+                last_sent = pct as i16;
+                on_progress(pct);
+            }
+        }
+    }
+
+    writer
+        .flush()
+        .map_err(|e| format!("Erro ao finalizar arquivo: {e}"))?;
+    Ok(received)
+}
+
+struct SpawnResult {
+    ok: bool,
+    code: i32,
+    error: Option<String>,
+}
+
+fn spawn_installer<F>(
+    file_path: &Path,
+    args: &[&str],
+    est_ms: u64,
+    on_progress: Option<F>,
+    hidden: bool,
+) -> SpawnResult
+where
+    F: Fn(u8) + Send + Sync + 'static,
+{
+    let stop = Arc::new(AtomicBool::new(false));
+    let timer_handle = on_progress.map(|cb| {
+        let stop_flag = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            while !stop_flag.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_secs(1));
+                if stop_flag.load(Ordering::Relaxed) {
+                    break;
+                }
+                let elapsed = start.elapsed().as_millis() as f64;
+                let ratio = (elapsed / (est_ms.max(1) as f64)).min(1.0);
+                let pct = (ratio * 95.0).round().min(95.0) as u8;
+                cb(pct);
+            }
+            cb(100);
+        })
+    });
+
+    let mut cmd = Command::new(file_path);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if hidden {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let result = match cmd.spawn() {
+        Ok(mut child) => match child.wait() {
+            Ok(status) => {
+                let code = status.code().unwrap_or(-1);
+                SpawnResult {
+                    ok: code == 0 || code == 3010,
+                    code,
+                    error: None,
+                }
+            }
+            Err(e) => SpawnResult {
+                ok: false,
+                code: -1,
+                error: Some(e.to_string()),
+            },
+        },
+        Err(e) => SpawnResult {
+            ok: false,
+            code: -1,
+            error: Some(e.to_string()),
+        },
+    };
+
+    stop.store(true, Ordering::Relaxed);
+    if let Some(h) = timer_handle {
+        let _ = h.join();
+    }
+    result
+}
+
+fn head_check(client: &Client, url: &str) -> (bool, u16, u64) {
+    match client.head(url).header(USER_AGENT, BROWSER_UA).send() {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let len = resp
+                .headers()
+                .get(CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+            (status == 200, status, len)
+        }
+        Err(_) => (false, 0, 0),
+    }
+}
+
+fn extract_zip_native(zip_path: &Path, dest_dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
+    let file = File::open(zip_path).map_err(|e| e.to_string())?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("ZIP inválido: {e}"))?;
+
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+        let Some(rel_path) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+            continue;
+        };
+        let out_path = dest_dir.join(rel_path);
+        if entry.is_dir() {
+            fs::create_dir_all(&out_path).map_err(|e| e.to_string())?;
+        } else {
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let mut outfile = File::create(&out_path).map_err(|e| e.to_string())?;
+            std::io::copy(&mut entry, &mut outfile).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn find_files_recursive(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return found;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            found.extend(find_files_recursive(&p));
+        } else if p.is_file() {
+            found.push(p);
+        }
+    }
+    found
+}
+
+fn find_first_with_ext(dir: &Path, ext_no_dot: &str) -> Option<PathBuf> {
+    find_files_recursive(dir).into_iter().find(|p| {
+        p.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case(ext_no_dot))
+            .unwrap_or(false)
+    })
+}
+
+fn get_visual_cpp_url(client: &Client) -> Result<String, String> {
+    let resp = client
+        .get("https://api.github.com/repos/abbodi1406/vcredist/releases/latest")
+        .header(USER_AGENT, "Regirako")
+        .send()
+        .map_err(|e| e.to_string())?;
+    let json: Value = resp.json().map_err(|e| e.to_string())?;
+    json["assets"]
+        .as_array()
+        .and_then(|arr| {
+            arr.iter()
+                .find(|a| a["name"].as_str() == Some("VisualCppRedist_AIO_x86_x64.exe"))
+        })
+        .and_then(|a| a["browser_download_url"].as_str())
+        .map(|s| s.to_string())
+        .ok_or_else(|| "Não foi possível localizar o asset.".to_string())
+}
+
+fn get_openal_soft_url(client: &Client) -> Result<(String, String), String> {
+    let resp = client
+        .get("https://api.github.com/repos/kcat/openal-soft/releases/latest")
+        .header(USER_AGENT, "Regirako")
+        .send()
+        .map_err(|e| e.to_string())?;
+    let json: Value = resp.json().map_err(|e| e.to_string())?;
+    let version = json["tag_name"].as_str().unwrap_or("latest").to_string();
+    let assets = json["assets"]
+        .as_array()
+        .ok_or_else(|| "Lista de assets vazia.".to_string())?;
+
+    let exact_rx = Regex::new(r"(?i)openal-soft-[\d.]+-bin\.zip$").unwrap();
+    let bin_rx = Regex::new(r"(?i)bin\.zip$").unwrap();
+    let win_rx = Regex::new(r"(?i)win").unwrap();
+
+    let picked = assets
+        .iter()
+        .find(|a| {
+            a["name"]
+                .as_str()
+                .map(|n| exact_rx.is_match(n))
+                .unwrap_or(false)
+        })
+        .or_else(|| {
+            assets.iter().find(|a| {
+                a["name"]
+                    .as_str()
+                    .map(|n| bin_rx.is_match(n) && win_rx.is_match(n))
+                    .unwrap_or(false)
+            })
+        })
+        .or_else(|| {
+            assets.iter().find(|a| {
+                a["name"]
+                    .as_str()
+                    .map(|n| bin_rx.is_match(n))
+                    .unwrap_or(false)
+            })
+        });
+
+    let url = picked
+        .and_then(|a| a["browser_download_url"].as_str())
+        .ok_or_else(|| {
+            "Não foi possível localizar o pacote binário do OpenAL Soft no GitHub.".to_string()
+        })?;
+    Ok((url.to_string(), version))
+}
+
+fn get_xna_url(client: &Client, send: &dyn Fn(&str, &str, Option<&str>)) -> Result<String, String> {
+    send(
+        "Consultando a página oficial do Microsoft XNA Framework 4.0...",
+        "info",
+        None,
+    );
+    let html = client
+        .get("https://www.microsoft.com/en-us/download/details.aspx?id=20914")
+        .header(USER_AGENT, BROWSER_UA)
+        .header(ACCEPT, "text/html,application/xhtml+xml")
+        .header(ACCEPT_LANGUAGE, "pt-BR,pt;q=0.9,en;q=0.8")
+        .send()
+        .map_err(|e| e.to_string())?
+        .text()
+        .map_err(|e| e.to_string())?;
+
+    let patterns = [
+        Regex::new(r#"(?i)https?://download\.microsoft\.com/[^"'\s]+xnafx40_redist\.msi"#).unwrap(),
+        Regex::new(r#"(?i)https?://[^"'\s]+xnafx40_redist\.msi"#).unwrap(),
+    ];
+
+    for rx in patterns {
+        if let Some(m) = rx.find(&html) {
+            let url = m.as_str().to_string();
+            send(&format!("Link oficial encontrado: {url}"), "info", None);
+            return Ok(url);
+        }
+    }
+
+    Err("Não foi possível localizar o link direto do XNA Framework 4.0 na página oficial da Microsoft.".to_string())
+}
+
+fn get_dotnet_sdk_url(
+    client: &Client,
+    send: &dyn Fn(&str, &str, Option<&str>),
+) -> Result<(String, String), String> {
+    send("Consultando a página oficial do .NET 10.0...", "info", None);
+    let html = client
+        .get("https://dotnet.microsoft.com/pt-br/download/dotnet/10.0")
+        .header(USER_AGENT, BROWSER_UA)
+        .header(ACCEPT, "text/html,application/xhtml+xml")
+        .header(ACCEPT_LANGUAGE, "pt-BR,pt;q=0.9,en;q=0.8")
+        .send()
+        .map_err(|e| e.to_string())?
+        .text()
+        .map_err(|e| e.to_string())?;
+
+    let sdk_rx = Regex::new(r"(?i)sdk-(10\.\d+\.\d+)-windows-x64-installer").unwrap();
+    let fallback_rx =
+        Regex::new(r"(?i)/download/dotnet/thank-you/sdk-([\d.]+)-windows-x64-installer").unwrap();
+
+    let mut versions_set: BTreeSet<String> = BTreeSet::new();
+    for cap in sdk_rx.captures_iter(&html) {
+        if let Some(m) = cap.get(1) {
+            versions_set.insert(m.as_str().to_string());
+        }
+    }
+    if versions_set.is_empty() {
+        for cap in fallback_rx.captures_iter(&html) {
+            if let Some(m) = cap.get(1) {
+                versions_set.insert(m.as_str().to_string());
+            }
+        }
+    }
+
+    if versions_set.is_empty() {
+        return Err(
+            "Não foi possível localizar a versão atual do .NET 10.0 SDK na página oficial."
+                .to_string(),
+        );
+    }
+
+    let mut versions: Vec<String> = versions_set.into_iter().collect();
+    versions.sort_by(|a, b| {
+        let parse = |s: &str| -> (u32, u32, u32) {
+            let mut it = s.split('.').filter_map(|p| p.parse::<u32>().ok());
+            (
+                it.next().unwrap_or(0),
+                it.next().unwrap_or(0),
+                it.next().unwrap_or(0),
+            )
+        };
+        parse(b).cmp(&parse(a))
+    });
+
+    for v in versions {
+        let cdn_url =
+            format!("https://builds.dotnet.microsoft.com/dotnet/Sdk/{v}/dotnet-sdk-{v}-win-x64.exe");
+        send(&format!("Verificando CDN oficial para SDK {v}..."), "info", None);
+        let (ok, status, length) = head_check(client, &cdn_url);
+        if ok {
+            let mb = (length as f64) / 1024.0 / 1024.0;
+            send(
+                &format!("Versão confirmada: SDK {v} ({mb:.2} MB no servidor)"),
+                "info",
+                None,
+            );
+            return Ok((cdn_url, v));
+        }
+        send(
+            &format!("SDK {v} não disponível no CDN (status {status}). Tentando versão anterior..."),
+            "error",
+            None,
+        );
+    }
+
+    send(
+        "Não foi possível acessar o CDN oficial. Abrindo a página de download no navegador...",
+        "error",
+        None,
+    );
+    let _ = open_external("https://dotnet.microsoft.com/pt-br/download/dotnet/10.0");
+    Err("Todos os links do CDN oficial falharam. A página de download foi aberta no navegador para download manual.".to_string())
+}
+
+fn parse_java_offline_64_url(html: &str) -> Option<String> {
+    let anchor_rx = Regex::new(r#"(?is)<a\b([^>]*)>(.*?)</a>"#).unwrap();
+    let href_rx = Regex::new(r#"(?is)href\s*=\s*"([^"]+)""#).unwrap();
+    let title_rx = Regex::new(r#"(?is)title\s*=\s*"([^"]*)""#).unwrap();
+    let off_rx = Regex::new(r"(?i)off-?line|offline").unwrap();
+
+    for cap in anchor_rx.captures_iter(html) {
+        let attrs = cap.get(1).map(|m| m.as_str()).unwrap_or("");
+        let text = cap.get(2).map(|m| m.as_str()).unwrap_or("");
+        let Some(href_cap) = href_rx.captures(attrs) else {
+            continue;
+        };
+        let href = href_cap.get(1).map(|m| m.as_str()).unwrap_or("");
+        let title = title_rx
+            .captures(attrs)
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str())
+            .unwrap_or("");
+
+        let hay = format!("{title} {text}").to_lowercase();
+        if hay.contains("windows") && off_rx.is_match(&hay) && hay.contains("64") {
+            return Some(href.replace("&amp;", "&"));
+        }
+    }
+
+    let bundle_rx = Regex::new(
+        r#"(?i)https?://javadl\.oracle\.com/webapps/download/AutoDL\?BundleId=[^"'\s&]+(?:&[^"'\s]*)?"#,
+    )
+    .unwrap();
+    bundle_rx
+        .find(html)
+        .map(|m| m.as_str().replace("&amp;", "&"))
+}
+
+fn get_java_offline_url(
+    client: &Client,
+    send: &dyn Fn(&str, &str, Option<&str>),
+) -> Result<String, String> {
+    send("Consultando a página oficial do Java...", "info", None);
+    let html = client
+        .get("https://www.java.com/pt-br/download/manual.jsp")
+        .header(USER_AGENT, BROWSER_UA)
+        .header(ACCEPT, "text/html,application/xhtml+xml")
+        .header(ACCEPT_LANGUAGE, "pt-BR,pt;q=0.9,en;q=0.8")
+        .send()
+        .map_err(|e| e.to_string())?
+        .text()
+        .map_err(|e| e.to_string())?;
+
+    if let Some(url) = parse_java_offline_64_url(&html) {
+        send(&format!("Link oficial encontrado: {url}"), "info", None);
+        return Ok(url);
+    }
+
+    Err("Não foi possível localizar o link direto do Java (Windows Off-line 64 bits) na página oficial.".to_string())
+}
+
+fn install_java_exe(
+    installer_path: &Path,
+    send: &dyn Fn(&str, &str, Option<&str>),
+) -> Result<(), String> {
+    send(
+        "Tentativa 1: executando instalador com /s (silencioso)...",
+        "info",
+        None,
+    );
+    let r1 = spawn_installer(
+        installer_path,
+        &["/s"],
+        estimate_ms("java"),
+        None::<fn(u8)>,
+        true,
+    );
+    if r1.ok {
+        return Ok(());
+    }
+
+    send(
+        &format!(
+            "Tentativa 1 falhou (código {}). Tentando extrair o MSI interno...",
+            r1.code
+        ),
+        "error",
+        None,
+    );
+
+    let temp_extract = PathBuf::from(format!("{}_extract", installer_path.display()));
+    let _ = fs::create_dir_all(&temp_extract);
+
+    send("Extraindo MSI interno do instalador do Java...", "info", None);
+    let _ = spawn_installer(
+        installer_path,
+        &["/s", "/extract"],
+        60_000,
+        None::<fn(u8)>,
+        true,
+    );
+
+    let msi_path = find_first_with_ext(&temp_extract, "msi").or_else(|| {
+        installer_path
+            .parent()
+            .and_then(|p| find_first_with_ext(p, "msi"))
+    });
+
+    if let Some(msi) = msi_path {
+        let msi_str = msi.to_string_lossy().to_string();
+        send(&format!("MSI localizado: {msi_str}"), "info", None);
+        send("Tentativa 2: instalando MSI via msiexec...", "info", None);
+        let r3 = spawn_installer(
+            Path::new("msiexec.exe"),
+            &["/i", &msi_str, "/qn", "/norestart"],
+            estimate_ms("java"),
+            None::<fn(u8)>,
+            true,
+        );
+        if r3.ok {
+            return Ok(());
+        }
+        send(
+            &format!("Todas as tentativas falharam (código {}).", r3.code),
+            "error",
+            None,
+        );
+        return Err("Não foi possível instalar o Java silenciosamente. Tente executar o instalador manualmente.".to_string());
+    }
+
+    send(
+        "Não foi possível extrair o MSI. Tentando instalação interativa...",
+        "error",
+        None,
+    );
+    let r2 = spawn_installer(
+        installer_path,
+        &[],
+        estimate_ms("java"),
+        None::<fn(u8)>,
+        false,
+    );
+    if r2.ok {
+        return Ok(());
+    }
+    send(
+        &format!("Todas as tentativas falharam (código {}).", r2.code),
+        "error",
+        None,
+    );
+    Err("Não foi possível instalar o Java silenciosamente. Tente executar o instalador manualmente.".to_string())
+}
+
+fn store_app_info(pkg: &str) -> Option<(&'static str, &'static str)> {
+    match pkg {
+        "xbox" => Some(("9MV0B5HZVK9Z", "Xbox Installer Gaming App")),
+        "gamingservices" => Some(("9MWPM2CQNLHN", "Gaming Services")),
+        "gamebar" => Some(("9NZKPSTSNW4P", "Game Bar")),
+        "gamebarplugin" => Some(("9NBLGGH537C2", "Xbox Game Bar Plugin")),
+        "xboxtcui" => Some(("9NKNC0LD5NN6", "Xbox TCUI")),
+        "xboxidentity" => Some(("9WZDNCRD1HKW", "Xbox Identity Provider")),
+        "xboxdevices" => Some(("9NBLGGH30XJ3", "Xbox Devices")),
+        _ => None,
+    }
+}
+
+fn fetch_store_links(
+    client: &Client,
+    product_id: &str,
+    send: &dyn Fn(&str, &str, Option<&str>),
+) -> Result<Vec<(String, String)>, String> {
+    send("Consultando catálogo oficial da Microsoft Store...", "info", None);
+
+    let body = format!("type=ProductId&url={product_id}&ring=Retail&lang=en-US");
+    let mut html = String::new();
+
+    if let Ok(resp) = client
+        .post("https://store.rg-adguard.net/api/GetFiles")
+        .header(USER_AGENT, BROWSER_UA)
+        .header(ACCEPT, "*/*")
+        .header(ACCEPT_LANGUAGE, "en-US,en;q=0.9,pt-BR;q=0.8,pt;q=0.7")
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(ORIGIN, "https://store.rg-adguard.net")
+        .header(REFERER, "https://store.rg-adguard.net/")
+        .body(body.clone())
+        .send()
+    {
+        if resp.status().is_success() {
+            if let Ok(txt) = resp.text() {
+                html = txt;
+            }
+        }
+    }
+
+    // Fallback to built-in curl.exe if direct request returned empty/blocked.
+    if !html.contains("<a ") {
+        let ua_hdr = format!("User-Agent: {BROWSER_UA}");
+        let res = run_command_hidden(
+            "curl.exe",
+            &[
+                "-sS",
+                "-L",
+                "--max-time",
+                "35",
+                "-X",
+                "POST",
+                "https://store.rg-adguard.net/api/GetFiles",
+                "-H",
+                &ua_hdr,
+                "-H",
+                "Accept: */*",
+                "-H",
+                "Accept-Language: en-US,en;q=0.9,pt-BR;q=0.8,pt;q=0.7",
+                "-H",
+                "Content-Type: application/x-www-form-urlencoded",
+                "-H",
+                "Origin: https://store.rg-adguard.net",
+                "-H",
+                "Referer: https://store.rg-adguard.net/",
+                "--data-raw",
+                &body,
+            ],
+            40_000,
+        );
+        if res.code != 0 || res.stdout.is_empty() {
+            return Err(format!(
+                "curl falhou (código {}): {}",
+                res.code,
+                if res.stderr.trim().is_empty() {
+                    "sem resposta"
+                } else {
+                    res.stderr.trim()
+                }
+            ));
+        }
+        html = res.stdout;
+    }
+
+    let rx = Regex::new(r#"(?i)<a href="([^"]+)"[^>]*>([^<]+)</a>"#).unwrap();
+    let bundle_rx = Regex::new(r"(?i)\.(msixbundle|appxbundle)$").unwrap();
+    let mut links = Vec::new();
+    for cap in rx.captures_iter(&html) {
+        let url = cap.get(1).map(|m| m.as_str()).unwrap_or("").to_string();
+        let filename = cap
+            .get(2)
+            .map(|m| m.as_str().trim())
+            .unwrap_or("")
+            .to_string();
+        if bundle_rx.is_match(&filename) {
+            links.push((url, filename));
+        }
+    }
+
+    if links.is_empty() {
+        return Err("Nenhum pacote encontrado no catálogo da Store.".to_string());
+    }
+
+    send(
+        &format!("Encontrados {} pacotes disponíveis.", links.len()),
+        "info",
+        None,
+    );
+    Ok(links)
+}
+
+fn pick_best_package(
+    links: &[(String, String)],
+    send: &dyn Fn(&str, &str, Option<&str>),
+) -> Result<(String, String), String> {
+    let is_msix = |f: &str| f.to_lowercase().ends_with(".msixbundle");
+    let is_appx = |f: &str| f.to_lowercase().ends_with(".appxbundle");
+    let is_x64_neutral = |f: &str| {
+        let l = f.to_lowercase();
+        l.contains("x64") || l.contains("neutral")
+    };
+
+    let msix: Vec<&(String, String)> = links.iter().filter(|(_, f)| is_msix(f)).collect();
+    let appx: Vec<&(String, String)> = links.iter().filter(|(_, f)| is_appx(f)).collect();
+
+    let chosen = if !msix.is_empty() {
+        msix.iter()
+            .find(|(_, f)| is_x64_neutral(f))
+            .copied()
+            .or_else(|| msix.first().copied())
+    } else if !appx.is_empty() {
+        appx.iter()
+            .find(|(_, f)| is_x64_neutral(f))
+            .copied()
+            .or_else(|| appx.first().copied())
+    } else {
+        None
+    };
+
+    let Some(c) = chosen else {
+        return Err("Nenhum pacote .msixbundle ou .appxbundle encontrado.".to_string());
+    };
+    send(&format!("Pacote principal selecionado: {}", c.1), "info", None);
+    Ok(c.clone())
+}
+
+fn clean_ps_output(text: &str) -> String {
+    let ansi_rx = Regex::new(r"\x1b\[[0-9;]*m").unwrap();
+    let no_repl = text.replace('\u{FFFD}', "");
+    let no_ansi = ansi_rx.replace_all(&no_repl, "");
+    no_ansi.replace('\r', "")
+}
+
+fn classify_appx_error(raw: &str) -> (&'static str, &'static str) {
+    let l = raw.to_lowercase();
+    if l.contains("0x80073d06")
+        || l.contains("higher version")
+        || l.contains("versão superior")
+        || l.contains("versao superior")
+        || l.contains("versión superior")
+        || l.contains("более новая версия")
+    {
+        return (
+            "already-newer",
+            "Uma versão atual ou mais recente já está instalada no seu PC. Nada a fazer.",
+        );
+    }
+    if l.contains("0x80073cf3")
+        || l.contains("dependencies")
+        || l.contains("dependências")
+        || l.contains("dependencias")
+        || l.contains("зависимост")
+    {
+        return (
+            "missing-deps",
+            "Não foi possível instalar: dependências ausentes no sistema.",
+        );
+    }
+    if l.contains("0x80073cf9") || l.contains("cannot install") || l.contains("não foi possível instalar")
+    {
+        return (
+            "install-failed",
+            "O Windows recusou a instalação deste pacote.",
+        );
+    }
+    if l.contains("0x80073d02")
+        || l.contains("being used")
+        || l.contains("em uso")
+        || l.contains("в использовании")
+    {
+        return (
+            "in-use",
+            "O pacote está em uso por outro processo. Feche jogos e tente novamente.",
+        );
+    }
+    if l.contains("0x800b0109")
+        || l.contains("certificate")
+        || l.contains("assinatura")
+        || l.contains("сертификат")
+    {
+        return (
+            "bad-signature",
+            "Assinatura digital inválida no pacote baixado.",
+        );
+    }
+    ("unknown", "O Windows não conseguiu instalar este pacote.")
+}
+
+fn install_appx_package<F>(file_path: &Path, est_ms: u64, on_progress: F) -> Result<(), String>
+where
+    F: Fn(u8) + Send + Sync + 'static,
+{
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = Arc::clone(&stop);
+    let timer = std::thread::spawn(move || {
+        let start = Instant::now();
+        while !stop_flag.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_secs(1));
+            if stop_flag.load(Ordering::Relaxed) {
+                break;
+            }
+            let ratio = (start.elapsed().as_millis() as f64 / est_ms.max(1) as f64).min(1.0);
+            on_progress((ratio * 95.0).round().min(95.0) as u8);
+        }
+        on_progress(100);
+    });
+
+    let escaped = file_path.to_string_lossy().replace('\'', "''");
+    let ps_cmd = format!(
+        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; Add-AppxPackage -Path '{escaped}' -ForceApplicationShutdown -ErrorAction Stop"
+    );
+    let res = run_command_hidden(
+        "powershell.exe",
+        &["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_cmd],
+        600_000,
+    );
+
+    stop.store(true, Ordering::Relaxed);
+    let _ = timer.join();
+
+    if res.code == 0 {
+        Ok(())
+    } else {
+        let err = if !res.stderr.trim().is_empty() {
+            res.stderr
+        } else {
+            res.stdout
+        };
+        Err(decode_console_bytes(err.as_bytes()))
+    }
+}
+
+pub fn install_package<F, P>(pkg: &str, send: F, send_pct: P) -> Value
+where
+    F: Fn(&str, &str, Option<&str>) + Send + Sync,
+    P: Fn(u8) + Send + Sync + Clone + 'static,
+{
+    let client = match build_http_client(180) {
+        Ok(c) => c,
+        Err(e) => {
+            send(&format!("Erro: {e}"), "error", None);
+            return json!({ "ok": false, "error": e });
+        }
+    };
+
+    let temp_base = std::env::temp_dir().join(format!("regirako_{pkg}_{}", now_millis()));
+
+    let outcome: Result<(), String> = (|| {
+        match pkg {
+            "directx" => {
+                let pid = format!("directx-{}", now_millis());
+                send("Iniciando download do DirectX End-User Runtime...", "info", None);
+                let url = "https://download.microsoft.com/download/1/7/1/1718CCC4-6315-4D8E-9543-8E28A4E18C4C/dxwebsetup.exe";
+                let file = temp_base.with_extension("exe");
+                download_file(&client, url, &file, |p| {
+                    send(&format!("Baixando DirectX... {p}%"), "progress", Some(&pid));
+                })?;
+                let done_id = format!("{pid}-done");
+                send(
+                    "Download concluído. Executando instalador...",
+                    "info",
+                    Some(&done_id),
+                );
+                let r = spawn_installer(
+                    &file,
+                    &["/Q"],
+                    estimate_ms("directx"),
+                    Some(send_pct.clone()),
+                    true,
+                );
+                if !r.ok {
+                    return Err(r
+                        .error
+                        .unwrap_or_else(|| format!("Instalador retornou código {}", r.code)));
+                }
+                send("DirectX instalado com sucesso.", "success", None);
+                Ok(())
+            }
+            "vcredist" => {
+                let pid = format!("vcredist-{}", now_millis());
+                send("Buscando última versão do VisualCppRedist AIO...", "info", None);
+                let url = get_visual_cpp_url(&client)?;
+                let file = temp_base.with_extension("exe");
+                download_file(&client, &url, &file, |p| {
+                    send(
+                        &format!("Baixando Visual C++ AIO... {p}%"),
+                        "progress",
+                        Some(&pid),
+                    );
+                })?;
+                let done_id = format!("{pid}-done");
+                send(
+                    "Download concluído. Executando instalador...",
+                    "info",
+                    Some(&done_id),
+                );
+                let r = spawn_installer(
+                    &file,
+                    &["/ai", "/gm2"],
+                    estimate_ms("vcredist"),
+                    Some(send_pct.clone()),
+                    true,
+                );
+                if !r.ok {
+                    return Err(r
+                        .error
+                        .unwrap_or_else(|| format!("Instalador retornou código {}", r.code)));
+                }
+                send("Visual C++ AIO instalado com sucesso.", "success", None);
+                Ok(())
+            }
+            "netframework" => {
+                let pid = format!("netframework-{}", now_millis());
+                send(
+                    "Iniciando download do .NET Framework 4.8.1 Runtime...",
+                    "info",
+                    None,
+                );
+                let url = "https://go.microsoft.com/fwlink/?linkid=2203304";
+                let file = temp_base.with_extension("exe");
+                download_file(&client, url, &file, |p| {
+                    send(
+                        &format!("Baixando .NET Framework 4.8.1... {p}%"),
+                        "progress",
+                        Some(&pid),
+                    );
+                })?;
+                let done_id = format!("{pid}-done");
+                send(
+                    "Download concluído. Executando instalador...",
+                    "info",
+                    Some(&done_id),
+                );
+                let r = spawn_installer(
+                    &file,
+                    &["/q", "/norestart"],
+                    estimate_ms("netframework"),
+                    Some(send_pct.clone()),
+                    true,
+                );
+                if !r.ok {
+                    return Err(r
+                        .error
+                        .unwrap_or_else(|| format!("Instalador retornou código {}", r.code)));
+                }
+                send(".NET Framework 4.8.1 instalado com sucesso.", "success", None);
+                Ok(())
+            }
+            "xna" => {
+                let pid = format!("xna-{}", now_millis());
+                let url = get_xna_url(&client, &send)?;
+                send(&format!("Download: {url}"), "info", None);
+                let file = temp_base.with_extension("msi");
+                let size = download_file(&client, &url, &file, |p| {
+                    send(
+                        &format!("Baixando XNA Framework 4.0... {p}%"),
+                        "progress",
+                        Some(&pid),
+                    );
+                })?;
+                send(&format!("Arquivo salvo: {}", file.display()), "info", None);
+                send(
+                    &format!("Tamanho baixado: {:.2} MB", (size as f64) / 1024.0 / 1024.0),
+                    "info",
+                    None,
+                );
+                if !file.exists() {
+                    return Err("O arquivo baixado não foi encontrado.".to_string());
+                }
+                if size < 100_000 {
+                    send(
+                        &format!("Aviso: o arquivo baixado é muito pequeno ({size} bytes). Provavelmente é uma página HTML."),
+                        "error",
+                        None,
+                    );
+                    return Err("Download inválido do XNA Framework. Tente novamente.".to_string());
+                }
+                let done_id = format!("{pid}-done");
+                send(
+                    "Download concluído. Executando instalador...",
+                    "info",
+                    Some(&done_id),
+                );
+                let file_str = file.to_string_lossy().to_string();
+                let r = spawn_installer(
+                    Path::new("msiexec.exe"),
+                    &["/i", &file_str, "/qn", "/norestart"],
+                    estimate_ms("xna"),
+                    Some(send_pct.clone()),
+                    true,
+                );
+                if !r.ok {
+                    return Err(r
+                        .error
+                        .unwrap_or_else(|| format!("Instalador retornou código {}", r.code)));
+                }
+                send(
+                    "Microsoft XNA Framework 4.0 instalado com sucesso.",
+                    "success",
+                    None,
+                );
+                Ok(())
+            }
+            "openal" => {
+                let pid = format!("openal-{}", now_millis());
+                send(
+                    "Buscando a versão mais recente do OpenAL Soft no GitHub...",
+                    "info",
+                    None,
+                );
+                let (url, version) = get_openal_soft_url(&client)?;
+                send(&format!("Versão encontrada: {version}"), "info", None);
+                send(&format!("Download: {url}"), "info", None);
+
+                let file = temp_base.with_extension("zip");
+                let size = download_file(&client, &url, &file, |p| {
+                    send(
+                        &format!("Baixando OpenAL Soft... {p}%"),
+                        "progress",
+                        Some(&pid),
+                    );
+                })?;
+                send(&format!("Arquivo salvo: {}", file.display()), "info", None);
+                send(
+                    &format!("Tamanho baixado: {:.2} KB", (size as f64) / 1024.0),
+                    "info",
+                    None,
+                );
+                if !file.exists() {
+                    return Err("O arquivo baixado não foi encontrado.".to_string());
+                }
+                if size < 50_000 {
+                    send(
+                        &format!("Aviso: o arquivo baixado é muito pequeno ({size} bytes). Provavelmente é uma página HTML."),
+                        "error",
+                        None,
+                    );
+                    return Err("Download do OpenAL Soft inválido. Tente novamente.".to_string());
+                }
+
+                let done_id = format!("{pid}-done");
+                send("Download concluído. Extraindo arquivo...", "info", Some(&done_id));
+                let extract_dir = PathBuf::from(format!("{}_extract", temp_base.display()));
+                send("Extraindo pacote OpenAL Soft em Rust...", "info", None);
+                extract_zip_native(&file, &extract_dir)?;
+                send("Extração concluída com sucesso.", "success", None);
+
+                let all_files = find_files_recursive(&extract_dir);
+                let find_dll = |name: &str, arch_hint: Option<&str>| -> Option<PathBuf> {
+                    if let Some(hint) = arch_hint {
+                        let hint_lower = hint.to_lowercase();
+                        if let Some(exact) = all_files.iter().find(|p| {
+                            p.file_name()
+                                .and_then(|n| n.to_str())
+                                .map(|n| n.eq_ignore_ascii_case(name))
+                                .unwrap_or(false)
+                                && p.to_string_lossy().to_lowercase().contains(&hint_lower)
+                        }) {
+                            return Some(exact.clone());
+                        }
+                    }
+                    all_files
+                        .iter()
+                        .find(|p| {
+                            p.file_name()
+                                .and_then(|n| n.to_str())
+                                .map(|n| n.eq_ignore_ascii_case(name))
+                                .unwrap_or(false)
+                        })
+                        .cloned()
+                };
+
+                let sys_root =
+                    std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+                let system32 = PathBuf::from(&sys_root).join("System32");
+                let syswow64 = PathBuf::from(&sys_root).join("SysWOW64");
+
+                let dll_x64 = find_dll("OpenAL32.dll", Some("win64"))
+                    .ok_or_else(|| "A DLL OpenAL32.dll não foi encontrada dentro do pacote OpenAL Soft.".to_string())?;
+                send(&format!("OpenAL32.dll localizada: {}", dll_x64.display()), "info", None);
+
+                if !is_real_pe_executable(&dll_x64) {
+                    return Err("A DLL OpenAL32.dll extraída não é um arquivo PE válido.".to_string());
+                }
+
+                send(
+                    &format!("Copiando OpenAL32.dll (x64) para {}...", system32.display()),
+                    "info",
+                    None,
+                );
+                fs::copy(&dll_x64, system32.join("OpenAL32.dll")).map_err(|e| {
+                    format!("Falha ao copiar OpenAL32.dll: {e}. Verifique se o Regirako está sendo executado como Administrador.")
+                })?;
+                send("OpenAL32.dll instalada em System32.", "success", None);
+
+                for extra_name in ["wrap_oal.dll", "soft_oal.dll"] {
+                    if let Some(src) = find_dll(extra_name, Some("win64")) {
+                        if is_real_pe_executable(&src) {
+                            match fs::copy(&src, system32.join(extra_name)) {
+                                Ok(_) => send(
+                                    &format!("{extra_name} instalada em System32."),
+                                    "success",
+                                    None,
+                                ),
+                                Err(e) => send(
+                                    &format!("Aviso: não foi possível copiar {extra_name}: {e}"),
+                                    "error",
+                                    None,
+                                ),
+                            }
+                        }
+                    }
+                }
+
+                // Also install 32-bit OpenAL DLLs to SysWOW64 for older 32-bit games.
+                if syswow64.exists() {
+                    for dll32_name in ["OpenAL32.dll", "soft_oal.dll", "wrap_oal.dll"] {
+                        if let Some(src32) = find_dll(dll32_name, Some("win32")) {
+                            if is_real_pe_executable(&src32) {
+                                if fs::copy(&src32, syswow64.join(dll32_name)).is_ok() {
+                                    send(
+                                        &format!("{dll32_name} (x86) instalada em SysWOW64."),
+                                        "success",
+                                        None,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+
+                send("OpenAL Soft instalado com sucesso.", "success", None);
+                Ok(())
+            }
+            "java" => {
+                let pid = format!("java-{}", now_millis());
+                let url = get_java_offline_url(&client, &send)?;
+                send(&format!("Download: {url}"), "info", None);
+                let file = temp_base.with_extension("exe");
+                let size = download_file(&client, &url, &file, |p| {
+                    send(
+                        &format!("Baixando Java (Windows Off-line 64 bits)... {p}%"),
+                        "progress",
+                        Some(&pid),
+                    );
+                })?;
+                send(&format!("Arquivo salvo: {}", file.display()), "info", None);
+                send(
+                    &format!("Tamanho baixado: {:.2} MB", (size as f64) / 1024.0 / 1024.0),
+                    "info",
+                    None,
+                );
+                if !file.exists() {
+                    return Err("O arquivo baixado não foi encontrado.".to_string());
+                }
+                if size < 1024 * 1024 {
+                    send(
+                        &format!("Aviso: o arquivo baixado é muito pequeno ({size} bytes). Provavelmente é uma página HTML."),
+                        "error",
+                        None,
+                    );
+                    return Err("Download inválido do Java. Tente novamente.".to_string());
+                }
+                if !is_real_pe_executable(&file) {
+                    return Err("O conteúdo baixado não é um .exe válido.".to_string());
+                }
+                let done_id = format!("{pid}-done");
+                send(
+                    "Arquivo validado como executável Windows. Iniciando instalação silenciosa...",
+                    "info",
+                    Some(&done_id),
+                );
+                install_java_exe(&file, &send)?;
+                send("Java instalado com sucesso.", "success", None);
+                Ok(())
+            }
+            "dotnetsdk" => {
+                let pid = format!("dotnetsdk-{}", now_millis());
+                send("Buscando versão mais recente do .NET 10.0 SDK...", "info", None);
+                let (url, ver) = get_dotnet_sdk_url(&client, &send)?;
+                send(&format!("Download: {url}"), "info", None);
+                let file = temp_base.with_extension("exe");
+                let size = download_file(&client, &url, &file, |p| {
+                    send(
+                        &format!("Baixando .NET 10.0 SDK... {p}%"),
+                        "progress",
+                        Some(&pid),
+                    );
+                })?;
+                send(&format!("Arquivo salvo: {}", file.display()), "info", None);
+                send(
+                    &format!("Tamanho baixado: {:.2} MB", (size as f64) / 1024.0 / 1024.0),
+                    "info",
+                    None,
+                );
+                if !file.exists() {
+                    return Err("O arquivo baixado não foi encontrado.".to_string());
+                }
+                if size < 1024 * 1024 {
+                    send(
+                        &format!("Aviso: o arquivo baixado é muito pequeno ({size} bytes). Provavelmente é uma página HTML, não um instalador."),
+                        "error",
+                        None,
+                    );
+                    return Err("Download inválido: a Microsoft devolveu uma página em vez do instalador. Tente novamente ou abra a página no navegador.".to_string());
+                }
+                if !is_real_pe_executable(&file) {
+                    return Err("O conteúdo baixado não é um .exe. Abra a URL no navegador para baixar manualmente.".to_string());
+                }
+                let done_id = format!("{pid}-done");
+                send(
+                    "Arquivo validado como executável Windows. Instalando...",
+                    "info",
+                    Some(&done_id),
+                );
+                let r = spawn_installer(
+                    &file,
+                    &["/install", "/quiet", "/norestart"],
+                    estimate_ms("dotnetsdk"),
+                    Some(send_pct.clone()),
+                    true,
+                );
+                if !r.ok {
+                    let detail = r.error.unwrap_or_else(|| format!("código {}", r.code));
+                    send(&format!("Falha ao executar instalador: {detail}"), "error", None);
+                    return Err("O instalador do .NET não pôde ser executado. Verifique se o Windows permite executar arquivos baixados em %TEMP%.".to_string());
+                }
+                send(&format!(".NET 10.0 SDK {ver} instalado com sucesso."), "success", None);
+                Ok(())
+            }
+            _ => {
+                if let Some((product_id, app_name)) = store_app_info(pkg) {
+                    send(&format!("Preparando Microsoft Store: {app_name}..."), "info", None);
+                    let links = fetch_store_links(&client, product_id, &send)?;
+                    let (main_url, main_name) = pick_best_package(&links, &send)?;
+                    fs::create_dir_all(&temp_base).map_err(|e| e.to_string())?;
+                    let main_path = temp_base.join(&main_name);
+
+                    let pid = format!("store-{product_id}-{}", now_millis());
+                    send(&format!("Baixando {main_name}... 0%"), "progress", Some(&pid));
+                    download_file(&client, &main_url, &main_path, |p| {
+                        send(&format!("Baixando {main_name}... {p}%"), "progress", Some(&pid));
+                    })?;
+
+                    send("Download concluído. Instalando pacote...", "info", None);
+                    match install_appx_package(&main_path, estimate_ms("store"), send_pct.clone()) {
+                        Ok(()) => {
+                            send(&format!("{app_name} instalado com sucesso."), "success", None);
+                            Ok(())
+                        }
+                        Err(raw_err) => {
+                            let (kind, friendly) = classify_appx_error(&raw_err);
+                            if kind == "already-newer" {
+                                send(&format!("{app_name}: {friendly}"), "success", None);
+                                return Ok(());
+                            }
+                            let short_err: String = clean_ps_output(&raw_err)
+                                .lines()
+                                .filter(|l| !l.trim().is_empty())
+                                .take(2)
+                                .collect::<Vec<_>>()
+                                .join(" | ")
+                                .chars()
+                                .take(300)
+                                .collect();
+                            send(&format!("{app_name}: {friendly}"), "error", None);
+                            send(&format!("Detalhes técnicos: {short_err}"), "error", None);
+                            Ok(())
+                        }
+                    }
+                } else {
+                    Ok(())
+                }
+            }
+        }
+    })();
+
+    match outcome {
+        Ok(()) => json!({ "ok": true }),
+        Err(msg) => {
+            send(&format!("Erro: {msg}"), "error", None);
+            json!({ "ok": false, "error": msg })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_appx_errors() {
+        assert_eq!(classify_appx_error("error 0x80073D06 higher version").0, "already-newer");
+        assert_eq!(classify_appx_error("0x80073CF3 missing dependencies").0, "missing-deps");
+        assert_eq!(classify_appx_error("0x80073D02 em uso").0, "in-use");
+    }
+
+    #[test]
+    fn parses_java_offline_64_anchor() {
+        let html = r#"
+            <a title="Download do software Java para Windows Off-line" href="https://javadl.oracle.com/webapps/download/AutoDL?BundleId=111">Windows Off-line</a>
+            <a title="Download do software Java para Windows (64 bits)" href="https://javadl.oracle.com/webapps/download/AutoDL?BundleId=254205">Windows Off-line (64 bits)</a>
+        "#;
+        assert_eq!(
+            parse_java_offline_64_url(html).as_deref(),
+            Some("https://javadl.oracle.com/webapps/download/AutoDL?BundleId=254205")
+        );
+    }
+}

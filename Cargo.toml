@@ -1,0 +1,43 @@
+[package]
+name = "regirako-essencial-pack"
+version = "1.0.0"
+edition = "2021"
+description = "Regirako - Essencial Pack"
+authors = ["Regirako"]
+license = "MIT"
+
+[[bin]]
+name = "regirako-essencial-pack"
+path = "src/main.rs"
+
+[features]
+default = ["uac-admin"]
+uac-admin = []
+
+[dependencies]
+png = "0.18.1"
+regex = "1.13.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "blocking", "json", "http2", "charset", "system-proxy"] }
+semver = "1.0.28"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tao = "0.38.0"
+winreg = "0.56.0"
+winrt-notification = "0.5.1"
+wry = "0.58.2"
+zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64", "bzip2"] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+winresource = "0.1.34"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
