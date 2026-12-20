@@ -1,0 +1,59 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Versão da release (ex: v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build Portable EXE (Rust)
+        shell: cmd
+        run: |
+          cargo build --release
+          if not exist portable mkdir portable
+          copy /Y "target\release\regirako-essencial-pack.exe" "portable\Regirako - Essencial Pack.exe"
+
+      - name: Extract Release Title and Notes from RELEASES.md
+        id: notes
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event.inputs.tag }}" -ne "") { "${{ github.event.inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $raw = Get-Content -LiteralPath "RELEASES.md" -Raw -Encoding UTF8
+          $sections = [regex]::Split($raw, '(?m)(?=^# )') | Where-Object { $_.Trim() -ne "" }
+          $match = $sections | Where-Object { $_ -match "^#\s+$([regex]::Escape($tag))\b" } | Select-Object -First 1
+          if (-not $match) { $match = $sections | Select-Object -First 1 }
+          $lines = $match -split "`r?`n"
+          $title = ($lines[0] -replace '^#\s*', '').Trim()
+          $body = ($lines[1..($lines.Length - 1)] -join "`n").Trim()
+          Set-Content -Path "release_body.md" -Value $body -Encoding UTF8
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "title=$title" >> $env:GITHUB_OUTPUT
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.notes.outputs.tag }}
+          name: ${{ steps.notes.outputs.title }}
+          body_path: release_body.md
+          files: |
+            portable/Regirako - Essencial Pack.exe
