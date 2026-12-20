@@ -2,6 +2,7 @@ use crate::installers;
 use crate::system;
 use crate::updater;
 use serde_json::{json, Value};
+use std::time::Duration;
 use tao::event_loop::EventLoopProxy;
 
 #[derive(Debug)]
@@ -15,6 +16,7 @@ pub enum AppEvent {
         channel: &'static str,
         payload_json: String,
     },
+    ExitApp,
 }
 
 pub const INIT_SCRIPT: &str = r#"
@@ -23,7 +25,8 @@ pub const INIT_SCRIPT: &str = r#"
   const listeners = {
     'install-progress': [],
     'task-progress': [],
-    'backup-progress': []
+    'backup-progress': [],
+    'update-progress': []
   };
   let nextId = 1;
 
@@ -55,6 +58,7 @@ pub const INIT_SCRIPT: &str = r#"
     getVersion: () => invoke('get-version'),
     getAdminStatus: () => invoke('get-admin-status'),
     checkUpdate: () => invoke('check-update'),
+    applyUpdate: (payload) => invoke('apply-update', payload),
     openExternal: (url) => invoke('open-external', url),
     installPackage: (pkg) => invoke('install-package', pkg),
     runTask: (task) => invoke('run-task', task),
@@ -69,7 +73,8 @@ pub const INIT_SCRIPT: &str = r#"
     notify: (payload) => invoke('notify', payload),
     onInstallProgress: (cb) => { if (typeof cb === 'function') listeners['install-progress'].push(cb); },
     onTaskProgress: (cb) => { if (typeof cb === 'function') listeners['task-progress'].push(cb); },
-    onBackupProgress: (cb) => { if (typeof cb === 'function') listeners['backup-progress'].push(cb); }
+    onBackupProgress: (cb) => { if (typeof cb === 'function') listeners['backup-progress'].push(cb); },
+    onUpdateProgress: (cb) => { if (typeof cb === 'function') listeners['update-progress'].push(cb); }
   };
 })();
 "#;
@@ -107,7 +112,6 @@ pub fn handle_ipc_message(raw_body: &str, proxy: EventLoopProxy<AppEvent>) {
     let cmd = msg["cmd"].as_str().unwrap_or("").to_string();
     let payload = msg["payload"].clone();
 
-    // Fast synchronous commands run immediately without spawning a thread.
     match cmd.as_str() {
         "get-version" => {
             send_reply(&proxy, id, Value::String(updater::CURRENT_VERSION.to_string()));
@@ -136,11 +140,32 @@ pub fn handle_ipc_message(raw_body: &str, proxy: EventLoopProxy<AppEvent>) {
         _ => {}
     }
 
-    // Network, PowerShell, WMI, Registry, or installer tasks run off the UI thread.
     std::thread::spawn(move || match cmd.as_str() {
         "check-update" => {
             let info = serde_json::to_value(updater::check_update()).unwrap_or_else(|_| json!({}));
             send_reply(&proxy, id, info);
+        }
+        "apply-update" => {
+            let asset_url = payload["assetUrl"].as_str().unwrap_or("");
+            let asset_name = payload["assetName"].as_str();
+            let p_prog = proxy.clone();
+            let res = updater::download_and_apply_update(asset_url, asset_name, move |pct, stage| {
+                emit_event(
+                    &p_prog,
+                    "update-progress",
+                    json!({ "pct": pct, "stage": stage }),
+                );
+            });
+            match res {
+                Ok(()) => {
+                    send_reply(&proxy, id, json!({ "ok": true }));
+                    std::thread::sleep(Duration::from_millis(250));
+                    let _ = proxy.send_event(AppEvent::ExitApp);
+                }
+                Err(e) => {
+                    send_reply(&proxy, id, json!({ "ok": false, "error": e }));
+                }
+            }
         }
         "detect-gpu" => {
             send_reply(&proxy, id, system::detect_gpu());

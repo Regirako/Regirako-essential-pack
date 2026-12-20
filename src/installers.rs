@@ -38,7 +38,7 @@ fn estimate_ms(pkg: &str) -> u64 {
     }
 }
 
-fn build_http_client(timeout_secs: u64) -> Result<Client, String> {
+pub fn build_http_client(timeout_secs: u64) -> Result<Client, String> {
     Client::builder()
         .timeout(Duration::from_secs(timeout_secs))
         .use_native_tls()
@@ -46,7 +46,7 @@ fn build_http_client(timeout_secs: u64) -> Result<Client, String> {
         .map_err(|e| format!("Falha ao inicializar cliente HTTP: {e}"))
 }
 
-fn download_file<F>(client: &Client, url: &str, dest: &Path, on_progress: F) -> Result<u64, String>
+pub fn download_file<F>(client: &Client, url: &str, dest: &Path, on_progress: F) -> Result<u64, String>
 where
     F: Fn(u8),
 {

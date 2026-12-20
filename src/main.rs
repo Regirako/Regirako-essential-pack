@@ -42,7 +42,7 @@ fn webview_data_dir() -> PathBuf {
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
         if !local_app_data.trim().is_empty() {
             return PathBuf::from(local_app_data)
-                .join("Regirako - Essencial Pack")
+                .join("Regirako - Essential Pack")
                 .join("WebView2");
         }
     }
@@ -58,7 +58,7 @@ fn main() {
     let proxy = event_loop.create_proxy();
 
     let mut win_builder = WindowBuilder::new()
-        .with_title("Regirako - Essencial Pack")
+        .with_title("Regirako: Essential Pack")
         .with_inner_size(LogicalSize::new(1180.0, 780.0))
         .with_min_inner_size(LogicalSize::new(1000.0, 680.0))
         .with_background_color((10, 10, 10, 255));
@@ -107,6 +107,9 @@ fn main() {
             }) => {
                 let js = format!("window.__rustEmit({channel:?}, {payload_json});");
                 let _ = webview.evaluate_script(&js);
+            }
+            Event::UserEvent(AppEvent::ExitApp) => {
+                *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,

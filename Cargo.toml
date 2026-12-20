@@ -1,13 +1,13 @@
 [package]
-name = "regirako-essencial-pack"
+name = "regirako-essential-pack"
 version = "1.0.0"
 edition = "2021"
-description = "Regirako - Essencial Pack"
+description = "Regirako: Essential Pack"
 authors = ["Regirako"]
 license = "MIT"
 
 [[bin]]
-name = "regirako-essencial-pack"
+name = "regirako-essential-pack"
 path = "src/main.rs"
 
 [features]

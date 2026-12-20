@@ -25,7 +25,7 @@ pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const HIGH_PERFORMANCE_GUID: &str = "e9a42b02-d5df-448d-aa00-03f14749eb61";
 const BALANCED_GUID: &str = "381b4222-f694-41f0-9685-ff5bb260df2e";
 const POWER_SAVER_GUID: &str = "a1841308-3541-4fab-bc81-f71556f20b4a";
-const APP_USER_MODEL_ID: &str = "com.regirako.essencialpack";
+const APP_USER_MODEL_ID: &str = "com.regirako.essentialpack";
 
 fn to_wide_null(s: &str) -> Vec<u16> {
     OsStr::new(s)
@@ -209,11 +209,11 @@ pub fn notify(body: &str) -> Result<(), String> {
         let _ = fs::write(&icon_path, REGIRAKO_PNG);
     }
 
-    // Register AppUserModelID in HKCU so Windows Toast shows "Regirako - Essencial Pack"
+    // Register AppUserModelID in HKCU so Windows Toast shows "Regirako: Essential Pack"
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let aumid_subkey = format!(r"Software\Classes\AppUserModelId\{APP_USER_MODEL_ID}");
     let registered_aumid = if let Ok((key, _)) = hkcu.create_subkey(&aumid_subkey) {
-        let _ = key.set_value("DisplayName", &"Regirako - Essencial Pack");
+        let _ = key.set_value("DisplayName", &"Regirako: Essential Pack");
         if icon_path.exists() {
             let _ = key.set_value("IconUri", &icon_path.to_string_lossy().as_ref());
         }
@@ -223,7 +223,7 @@ pub fn notify(body: &str) -> Result<(), String> {
     };
 
     let msg = if body.trim().is_empty() {
-        "Regirako - Essencial Pack"
+        "Regirako: Essential Pack"
     } else {
         body
     };
@@ -231,7 +231,7 @@ pub fn notify(body: &str) -> Result<(), String> {
     let send_toast = |app_id: &str| {
         let mut toast = Toast::new(app_id)
             .title("Notificação")
-            .text1("Regirako - Essencial Pack")
+            .text1("Regirako: Essential Pack")
             .text2(msg);
         if icon_path.exists() {
             toast = toast.icon(&icon_path, IconCrop::Square, "Regirako");

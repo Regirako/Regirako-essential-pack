@@ -760,8 +760,52 @@ async function init() {
     btn.classList.remove('hidden');
     info.textContent = t('updateAvailable', { v: update.latest });
     info.classList.add('blink');
-    btn.addEventListener('click', () => {
-      if (update.url) window.api.openExternal(update.url);
+
+    if (typeof window.api.onUpdateProgress === 'function') {
+      window.api.onUpdateProgress(({ pct, stage }) => {
+        info.classList.remove('blink');
+        if (stage === 'applying') {
+          info.textContent = t('updateApplying');
+        } else {
+          info.textContent = t('updateDownloading', { pct: pct ?? 0 });
+        }
+      });
+    }
+
+    let isUpdating = false;
+    btn.addEventListener('click', async () => {
+      if (isUpdating || isInstalling) return;
+      if (!update.assetUrl) {
+        if (update.url) window.api.openExternal(update.url);
+        return;
+      }
+
+      isUpdating = true;
+      btn.disabled = true;
+      btn.style.opacity = '0.6';
+      btn.style.cursor = 'not-allowed';
+      info.classList.remove('blink');
+      info.textContent = t('updateDownloading', { pct: 0 });
+
+      try {
+        const res = await window.api.applyUpdate({
+          assetUrl: update.assetUrl,
+          assetName: update.assetName
+        });
+        if (!res || !res.ok) {
+          info.textContent = (res && res.error) ? res.error : t('updateError');
+          isUpdating = false;
+          btn.disabled = false;
+          btn.style.opacity = '';
+          btn.style.cursor = '';
+        }
+      } catch (e) {
+        info.textContent = t('updateError');
+        isUpdating = false;
+        btn.disabled = false;
+        btn.style.opacity = '';
+        btn.style.cursor = '';
+      }
     });
   }
 
