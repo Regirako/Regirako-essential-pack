@@ -14,7 +14,7 @@
 
 <br />
 
-<img src=".github/preview.png" alt="Interface do Regirako: Essential Pack" width="900" />
+<img src="https://github.com/Regirako/Regirako-essential-pack/blob/main/preview.png" alt="Interface do Regirako: Essential Pack" width="900" />
 
 </div>
 
