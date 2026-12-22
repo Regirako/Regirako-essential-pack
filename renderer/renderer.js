@@ -258,7 +258,12 @@ const notifiedPackages = new Set();
 function notifyOnce(pkg) {
   if (notifiedPackages.has(pkg)) return;
   notifiedPackages.add(pkg);
-  window.api.notify({ body: `${pkg} — ${t('allInstalled')}` });
+  const card = getCardByInstall(pkg);
+  const displayName = card?.dataset?.name || pkg;
+  window.api.notify({
+    title: t('notifyInstalledTitle'),
+    body: t('notifyInstalledBody', { name: displayName })
+  });
 }
 
 function appendInstallNotice(containerId, extraText) {
@@ -277,6 +282,7 @@ document.querySelectorAll('[data-install]').forEach((btn) => {
   btn.addEventListener('click', async () => {
     if (isInstalling) return;
     const pkg = btn.dataset.install;
+    notifiedPackages.delete(pkg);
     try {
       setGlobalInstallLock(true);
       setCardState(pkg, 'downloading');

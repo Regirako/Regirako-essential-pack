@@ -1,3 +1,10 @@
+# v1.0.3 - Correção do instalador XNA 4.0 e notificações detalhadas no Windows
+
+## Novidades desta versão
+
+- **Correção no Microsoft XNA Framework 4.0 (Erro 1316 / código 1603)**: o instalador agora usa o nome canônico oficial `xnafx40_redist.msi` em pasta temporária isolada, valida a assinatura binária MSI e detecta instalações antigas registradas com cache divergente no Windows Installer para reparar e reinstalar automaticamente sem falhar com código `1603`.
+- **Notificações do Windows com o nome do programa instalado**: as notificações nativas agora exibem claramente o título da conclusão (`Instalação concluída`) e o nome completo do processo/aplicativo instalado diretamente na pré-visualização da Central de Ações do Windows (nos 4 idiomas: PT, EN, ES e RU).
+
 # v1.0.2 - Correção da Microsoft Store, filtro de GPU virtual e ícones refinados
 
 ## Novidades desta versão

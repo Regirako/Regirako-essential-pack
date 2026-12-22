@@ -1,5 +1,6 @@
 use crate::system::{
-    decode_console_bytes, is_real_pe_executable, open_external, run_command_hidden, CREATE_NO_WINDOW,
+    decode_console_bytes, get_msi_registered_package_name, is_real_pe_executable, open_external,
+    run_command_hidden, CREATE_NO_WINDOW,
 };
 use regex::Regex;
 use reqwest::blocking::Client;
@@ -938,6 +939,44 @@ where
     }
 }
 
+fn is_real_msi_package(path: &Path) -> bool {
+    let Ok(mut f) = File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 8];
+    if f.read_exact(&mut magic).is_err() {
+        return false;
+    }
+    magic == [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]
+}
+
+fn decode_msi_log(bytes: &[u8]) -> String {
+    let utf16_slice = if bytes.starts_with(&[0xFF, 0xFE]) && bytes.len() >= 2 {
+        Some(&bytes[2..])
+    } else if bytes.len() >= 4 && bytes[1] == 0 && bytes[3] == 0 {
+        Some(bytes)
+    } else {
+        None
+    };
+    if let Some(raw) = utf16_slice {
+        let (chunks, _) = raw.as_chunks::<2>();
+        let u16s: Vec<u16> = chunks.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        String::from_utf16_lossy(&u16s)
+    } else {
+        decode_console_bytes(bytes)
+    }
+}
+
+fn extract_msi_log_error(log_path: &Path) -> Option<String> {
+    let bytes = fs::read(log_path).ok()?;
+    let text = decode_msi_log(&bytes);
+    let err_rx = Regex::new(r"(?i)(error|erro)\s+\d{4}\.").unwrap();
+    text.lines()
+        .map(str::trim)
+        .find(|line| err_rx.is_match(line) || line.contains("1316"))
+        .map(|s| s.chars().take(240).collect())
+}
+
 fn cleanup_temp_artifacts(temp_base: &Path) {
     for ext in ["exe", "msi", "zip"] {
         let _ = fs::remove_file(temp_base.with_extension(ext));
@@ -1067,29 +1106,37 @@ where
                 Ok(())
             }
             "xna" => {
+                const XNA_COMPRESSED_GUID: &str = "0AA7CFB2C445A3E47869763FEB56B59E";
+                const XNA_PRODUCT_GUID: &str = "{2BFC7AA0-544C-4E3A-8796-67F3BE655BE9}";
+
                 let pid = format!("xna-{}", now_millis());
                 let url = get_xna_url(&client, &send)?;
                 send(&format!("Download: {url}"), "info", None);
-                let file = temp_base.with_extension("msi");
-                let size = download_file(&client, &url, &file, |p| {
+                fs::create_dir_all(&temp_base).map_err(|e| e.to_string())?;
+                let canonical_file = temp_base.join("xnafx40_redist.msi");
+                let size = download_file(&client, &url, &canonical_file, |p| {
                     send(
                         &format!("Baixando XNA Framework 4.0... {p}%"),
                         "progress",
                         Some(&pid),
                     );
                 })?;
-                send(&format!("Arquivo salvo: {}", file.display()), "info", None);
+                send(
+                    &format!("Arquivo salvo: {}", canonical_file.display()),
+                    "info",
+                    None,
+                );
                 send(
                     &format!("Tamanho baixado: {:.2} MB", (size as f64) / 1024.0 / 1024.0),
                     "info",
                     None,
                 );
-                if !file.exists() {
+                if !canonical_file.exists() {
                     return Err("O arquivo baixado não foi encontrado.".to_string());
                 }
-                if size < 100_000 {
+                if size < 100_000 || !is_real_msi_package(&canonical_file) {
                     send(
-                        &format!("Aviso: o arquivo baixado é muito pequeno ({size} bytes). Provavelmente é uma página HTML."),
+                        &format!("Aviso: o arquivo baixado ({size} bytes) não é um pacote MSI válido."),
                         "error",
                         None,
                     );
@@ -1101,15 +1148,66 @@ where
                     "info",
                     Some(&done_id),
                 );
-                let file_str = file.to_string_lossy().to_string();
-                let r = spawn_installer(
+
+                // Preserve canonical `xnafx40_redist.msi` on fresh systems; if an older install
+                // registered a different PackageName in Windows Installer, match it first to avoid Error 1316.
+                let registered_name = get_msi_registered_package_name(XNA_COMPRESSED_GUID);
+                let run_file = match registered_name.as_deref() {
+                    Some(name) if !name.eq_ignore_ascii_case("xnafx40_redist.msi") => {
+                        let matched = temp_base.join(name);
+                        if fs::copy(&canonical_file, &matched).is_ok() {
+                            matched
+                        } else {
+                            canonical_file.clone()
+                        }
+                    }
+                    _ => canonical_file.clone(),
+                };
+                let log_path = temp_base.join("xna_install.log");
+                let log_str = log_path.to_string_lossy().to_string();
+                let run_str = run_file.to_string_lossy().to_string();
+
+                let mut r = spawn_installer(
                     Path::new("msiexec.exe"),
-                    &["/i", &file_str, "/qn", "/norestart"],
+                    &["/i", &run_str, "/qn", "/norestart", "/l*v", &log_str],
                     estimate_ms("xna"),
                     Some(send_pct.clone()),
                     true,
                 );
+
+                if !r.ok
+                    && r.code == 1603
+                    && (registered_name.is_some()
+                        || extract_msi_log_error(&log_path)
+                            .map(|l| l.contains("1316"))
+                            .unwrap_or(false))
+                {
+                    send(
+                        "Instalação anterior do XNA detectada; reparando registro do pacote...",
+                        "info",
+                        None,
+                    );
+                    let _ = spawn_installer(
+                        Path::new("msiexec.exe"),
+                        &["/x", XNA_PRODUCT_GUID, "/qn", "/norestart"],
+                        30_000,
+                        None::<fn(u8)>,
+                        true,
+                    );
+                    let canon_str = canonical_file.to_string_lossy().to_string();
+                    r = spawn_installer(
+                        Path::new("msiexec.exe"),
+                        &["/i", &canon_str, "/qn", "/norestart", "/l*v", &log_str],
+                        estimate_ms("xna"),
+                        Some(send_pct.clone()),
+                        true,
+                    );
+                }
+
                 if !r.ok {
+                    if let Some(detail) = extract_msi_log_error(&log_path) {
+                        send(&format!("Detalhe MSI: {detail}"), "error", None);
+                    }
                     return Err(r
                         .error
                         .unwrap_or_else(|| format!("Instalador retornou código {}", r.code)));
@@ -1524,5 +1622,21 @@ mod tests {
             .unwrap()
             .1
             .contains("_12.130.16001.0_"));
+    }
+
+    #[test]
+    fn decodes_utf16le_msi_log_and_extracts_error_1316() {
+        let msg = "MSI (s): Product: Microsoft XNA -- Error 1316. The specified account already exists.\r\n";
+        let mut bytes = vec![0xFFu8, 0xFEu8];
+        for unit in msg.encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        let decoded = decode_msi_log(&bytes);
+        assert!(decoded.contains("Error 1316."));
+        let tmp = std::env::temp_dir().join(format!("regirako_test_msi_{}.log", now_millis()));
+        fs::write(&tmp, &bytes).unwrap();
+        let extracted = extract_msi_log_error(&tmp).unwrap();
+        let _ = fs::remove_file(&tmp);
+        assert!(extracted.contains("Error 1316."));
     }
 }

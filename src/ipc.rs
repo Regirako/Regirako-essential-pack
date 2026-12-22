@@ -269,8 +269,9 @@ pub fn handle_ipc_message(raw_body: &str, proxy: EventLoopProxy<AppEvent>) {
             send_reply(&proxy, id, res);
         }
         "notify" => {
+            let title = payload["title"].as_str();
             let body = payload["body"].as_str().unwrap_or("");
-            let _ = system::notify(body);
+            let _ = system::notify(title, body);
             send_reply(&proxy, id, json!({ "ok": true }));
         }
         _ => {

@@ -16,7 +16,7 @@ use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, MB_ICONWARNING, MB_OK, SW_SHOWNORMAL,
 };
-use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
+use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
 use winreg::RegKey;
 use winrt_notification::{IconCrop, Toast};
 
@@ -203,7 +203,7 @@ pub fn run_command_hidden(cmd: &str, args: &[&str], timeout_ms: u64) -> CmdResul
     }
 }
 
-pub fn notify(body: &str) -> Result<(), String> {
+pub fn notify(title: Option<&str>, body: &str) -> Result<(), String> {
     let icon_path = std::env::temp_dir().join("regirako_notify_icon.png");
     if !icon_path.exists() {
         let _ = fs::write(&icon_path, REGIRAKO_PNG);
@@ -222,17 +222,21 @@ pub fn notify(body: &str) -> Result<(), String> {
         false
     };
 
+    let resolved_title = title
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Instalação concluída");
+
     let msg = if body.trim().is_empty() {
         "Regirako: Essential Pack"
     } else {
-        body
+        body.trim()
     };
 
     let send_toast = |app_id: &str| {
         let mut toast = Toast::new(app_id)
-            .title("Notificação")
-            .text1("Regirako: Essential Pack")
-            .text2(msg);
+            .title(resolved_title)
+            .text1(msg);
         if icon_path.exists() {
             toast = toast.icon(&icon_path, IconCrop::Square, "Regirako");
         }
@@ -244,6 +248,20 @@ pub fn notify(body: &str) -> Result<(), String> {
     }
     let _ = send_toast(Toast::POWERSHELL_APP_ID);
     Ok(())
+}
+
+/// Reads the registered `PackageName` for an installed MSI compressed product GUID.
+pub fn get_msi_registered_package_name(compressed_guid: &str) -> Option<String> {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let subkey = format!(r"SOFTWARE\Classes\Installer\Products\{compressed_guid}\SourceList");
+    let key = hklm.open_subkey_with_flags(&subkey, KEY_READ).ok()?;
+    let pkg: String = key.get_value("PackageName").ok()?;
+    let clean = Path::new(pkg.trim()).file_name()?.to_string_lossy().to_string();
+    if clean.is_empty() {
+        None
+    } else {
+        Some(clean)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
