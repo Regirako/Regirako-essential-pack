@@ -11,11 +11,68 @@ let guideStep = 1;
 const GUIDE_TOTAL_STEPS = 4;
 
 function t(key, vars = {}) {
-  let str = (window.I18N[currentLang] && window.I18N[currentLang][key]) || key;
+  let str =
+    (window.I18N[currentLang] && window.I18N[currentLang][key]) ||
+    (window.I18N.pt && window.I18N.pt[key]) ||
+    key;
   Object.keys(vars).forEach((k) => {
-    str = str.replace(`{${k}}`, vars[k]);
+    str = str.replaceAll(`{${k}}`, String(vars[k] ?? ''));
   });
   return str;
+}
+
+function resolveI18nText(key, vars = {}, fallback = '') {
+  if (!key) return fallback;
+  if (key === 'logErrNested' && vars && vars.innerKey) {
+    const inner = resolveI18nText(vars.innerKey, vars.innerVars || {}, fallback);
+    return t('logErrMsg', { msg: inner });
+  }
+  if (key === 'logStoreAppStatus' && vars && vars.statusKey) {
+    return `${vars.app}: ${t(vars.statusKey)}`;
+  }
+  if (key === 'logInstallPkgHeader') {
+    return `${t('installing')}: ${vars.pkg}`;
+  }
+  if (key === 'logRunTaskHeader') {
+    return `${t('run')}: ${vars.task}`;
+  }
+  if (
+    (window.I18N[currentLang] && window.I18N[currentLang][key]) ||
+    (window.I18N.pt && window.I18N.pt[key])
+  ) {
+    return t(key, vars);
+  }
+  return fallback || key;
+}
+
+function refreshAllLogsLanguage() {
+  ['runtimes-log', 'maintenance-log', 'backup-log'].forEach((logId) => {
+    const log = document.getElementById(logId);
+    if (!log) return;
+    log.querySelectorAll('.line').forEach((line) => {
+      if (line.dataset.spinner === 'true') {
+        const txt = line.querySelector('.spinner-text');
+        if (txt) {
+          txt.textContent = line.classList.contains('stuck')
+            ? t('spinnerStuck')
+            : t('spinnerProcessing');
+        }
+        return;
+      }
+      if (line.dataset.notice === 'true') {
+        line.textContent = t('installNotice');
+        return;
+      }
+      const key = line.dataset.i18nLogKey;
+      if (key) {
+        let vars = {};
+        try { vars = JSON.parse(line.dataset.i18nLogVars || '{}'); } catch (_) {}
+        const prefix = line.dataset.i18nPrefix || '';
+        const fallback = line.dataset.i18nFallback || line.textContent;
+        line.textContent = `${prefix}${resolveI18nText(key, vars, fallback)}`;
+      }
+    });
+  });
 }
 
 function applyLang(lang) {
@@ -33,6 +90,7 @@ function applyLang(lang) {
   updatePageTitle();
   sortAllLists();
   refreshLogPlaceholders();
+  refreshAllLogsLanguage();
   refreshAdminBadge();
   refreshOptimizeButtons();
 
@@ -110,16 +168,37 @@ function scrollLogToBottom(containerId) {
   });
 }
 
-function appendLog(containerId, msg, type = 'info', progressId = null) {
+function appendLog(containerId, msg, type = 'info', progressId = null, i18nMeta = null) {
   const log = document.getElementById(containerId);
   if (!log) return;
 
   clearPlaceholder(log);
   stopSpinner(containerId);
 
+  const prefix = i18nMeta?.prefix || '';
+  const renderedMsg = i18nMeta?.key
+    ? resolveI18nText(i18nMeta.key, i18nMeta.vars || {}, i18nMeta.fallback ?? msg)
+    : msg;
+
+  const applyLineMeta = (el, fixedPrefix) => {
+    el.textContent = `${fixedPrefix}${renderedMsg}`;
+    if (i18nMeta?.key) {
+      el.dataset.i18nLogKey = i18nMeta.key;
+      el.dataset.i18nLogVars = JSON.stringify(i18nMeta.vars || {});
+      el.dataset.i18nPrefix = fixedPrefix;
+      el.dataset.i18nFallback = i18nMeta.fallback ?? msg;
+    } else {
+      delete el.dataset.i18nLogKey;
+      delete el.dataset.i18nLogVars;
+      delete el.dataset.i18nPrefix;
+      delete el.dataset.i18nFallback;
+    }
+  };
+
   if (progressId && progressLines.has(progressId)) {
     const existing = progressLines.get(progressId);
-    existing.textContent = msg;
+    const keepPrefix = existing.dataset.i18nPrefix !== undefined ? existing.dataset.i18nPrefix : prefix;
+    applyLineMeta(existing, keepPrefix);
     existing.className = `line ${type}`;
     log.scrollTop = log.scrollHeight;
     scrollLogToBottom(containerId);
@@ -128,7 +207,7 @@ function appendLog(containerId, msg, type = 'info', progressId = null) {
 
   const line = document.createElement('div');
   line.className = `line ${type}`;
-  line.textContent = msg;
+  applyLineMeta(line, prefix);
   log.appendChild(line);
   if (progressId) progressLines.set(progressId, line);
   log.scrollTop = log.scrollHeight;
@@ -148,7 +227,8 @@ function startSpinner(containerId) {
     const spinner = document.createElement('div');
     spinner.className = 'line spinner-line';
     spinner.dataset.spinner = 'true';
-    spinner.innerHTML = '<span class="spinner-dot"></span><span class="spinner-dot"></span><span class="spinner-dot"></span><span class="spinner-text">processando...</span>';
+    spinner.innerHTML = '<span class="spinner-dot"></span><span class="spinner-dot"></span><span class="spinner-dot"></span><span class="spinner-text"></span>';
+    spinner.querySelector('.spinner-text').textContent = t('spinnerProcessing');
     log.appendChild(spinner);
     log.scrollTop = log.scrollHeight;
     scrollLogToBottom(containerId);
@@ -158,7 +238,7 @@ function startSpinner(containerId) {
       const existing = spinnerElements[containerId];
       if (existing && document.body.contains(existing)) {
         existing.classList.add('stuck');
-        existing.querySelector('.spinner-text').textContent = 'pode estar travado, aguarde...';
+        existing.querySelector('.spinner-text').textContent = t('spinnerStuck');
       }
     }, 480000);
   }, 800);
@@ -286,7 +366,11 @@ document.querySelectorAll('[data-install]').forEach((btn) => {
     try {
       setGlobalInstallLock(true);
       setCardState(pkg, 'downloading');
-      appendLog('runtimes-log', `\n> ${t('installing')}: ${pkg}`, 'info');
+      appendLog('runtimes-log', '', 'info', null, {
+        prefix: '\n> ',
+        key: 'logInstallPkgHeader',
+        vars: { pkg }
+      });
       appendInstallNotice('runtimes-log');
       scrollLogToBottom('runtimes-log');
       startSpinner('runtimes-log');
@@ -300,7 +384,10 @@ document.querySelectorAll('[data-install]').forEach((btn) => {
       }
     } catch (err) {
       stopSpinner('runtimes-log');
-      appendLog('runtimes-log', `Erro inesperado: ${err.message}`, 'error');
+      appendLog('runtimes-log', '', 'error', null, {
+        key: 'unexpectedError',
+        vars: { msg: err.message }
+      });
     } finally {
       setGlobalInstallLock(false);
     }
@@ -322,12 +409,19 @@ document.querySelectorAll('[data-task]').forEach((btn) => {
       setGlobalInstallLock(true);
       btn.disabled = true;
       btn.textContent = t('running');
-      appendLog('maintenance-log', `\n> ${t('run')}: ${task}`, 'info');
+      appendLog('maintenance-log', '', 'info', null, {
+        prefix: '\n> ',
+        key: 'logRunTaskHeader',
+        vars: { task }
+      });
       scrollLogToBottom('maintenance-log');
       startSpinner('maintenance-log');
       await window.api.runTask(task);
     } catch (err) {
-      appendLog('maintenance-log', `Erro inesperado: ${err.message}`, 'error');
+      appendLog('maintenance-log', '', 'error', null, {
+        key: 'unexpectedError',
+        vars: { msg: err.message }
+      });
     } finally {
       stopSpinner('maintenance-log');
       btn.disabled = false;
@@ -383,7 +477,10 @@ document.getElementById('powerplan-btn')?.addEventListener('click', async () => 
   const targetMode = powerPlanMode === 'high' ? 'balanced' : 'high';
   setGlobalInstallLock(true);
   btn.disabled = true;
-  appendLog('maintenance-log', `\n> ${targetMode === 'high' ? t('powerPlanApplyingHigh') : t('powerPlanApplyingBalanced')}`, 'info');
+  appendLog('maintenance-log', '', 'info', null, {
+    prefix: '\n> ',
+    key: targetMode === 'high' ? 'powerPlanApplyingHigh' : 'powerPlanApplyingBalanced'
+  });
   scrollLogToBottom('maintenance-log');
   startSpinner('maintenance-log');
   try {
@@ -393,7 +490,11 @@ document.getElementById('powerplan-btn')?.addEventListener('click', async () => 
       refreshOptimizeButtons();
     }
   } catch (err) {
-    appendLog('maintenance-log', `> Erro: ${err?.message || err}`, 'error');
+    appendLog('maintenance-log', '', 'error', null, {
+      prefix: '> ',
+      key: 'logErrMsg',
+      vars: { msg: err?.message || err }
+    });
     scrollLogToBottom('maintenance-log');
   } finally {
     stopSpinner('maintenance-log');
@@ -408,7 +509,10 @@ document.getElementById('visualfx-btn')?.addEventListener('click', async () => {
   const targetMode = visualFxMode === 'performance' ? 'default' : 'performance';
   setGlobalInstallLock(true);
   btn.disabled = true;
-  appendLog('maintenance-log', `\n> ${targetMode === 'performance' ? t('visualFxApplyingPerf') : t('visualFxApplyingDefault')}`, 'info');
+  appendLog('maintenance-log', '', 'info', null, {
+    prefix: '\n> ',
+    key: targetMode === 'performance' ? 'visualFxApplyingPerf' : 'visualFxApplyingDefault'
+  });
   scrollLogToBottom('maintenance-log');
   startSpinner('maintenance-log');
   try {
@@ -418,7 +522,11 @@ document.getElementById('visualfx-btn')?.addEventListener('click', async () => {
       refreshOptimizeButtons();
     }
   } catch (err) {
-    appendLog('maintenance-log', `> Erro: ${err?.message || err}`, 'error');
+    appendLog('maintenance-log', '', 'error', null, {
+      prefix: '> ',
+      key: 'logErrMsg',
+      vars: { msg: err?.message || err }
+    });
     scrollLogToBottom('maintenance-log');
   } finally {
     stopSpinner('maintenance-log');
@@ -434,13 +542,20 @@ document.getElementById('cleantemp-btn')?.addEventListener('click', async () => 
   btn.disabled = true;
   const original = btn.textContent;
   btn.textContent = t('running');
-  appendLog('maintenance-log', `\n> ${t('cleanTempStarting')}`, 'info');
+  appendLog('maintenance-log', '', 'info', null, {
+    prefix: '\n> ',
+    key: 'cleanTempStarting'
+  });
   scrollLogToBottom('maintenance-log');
   startSpinner('maintenance-log');
   try {
     await window.api.cleanTempFiles();
   } catch (err) {
-    appendLog('maintenance-log', `> Erro: ${err?.message || err}`, 'error');
+    appendLog('maintenance-log', '', 'error', null, {
+      prefix: '> ',
+      key: 'logErrMsg',
+      vars: { msg: err?.message || err }
+    });
     scrollLogToBottom('maintenance-log');
   } finally {
     stopSpinner('maintenance-log');
@@ -611,7 +726,19 @@ document.getElementById('guide-modal')?.addEventListener('click', (e) => {
   if (e.target.id === 'guide-modal') closeGuide();
 });
 
-window.api.onInstallProgress(({ pkg, msg, type, progressId, installPct }) => {
+const INSTALLING_LOG_KEYS = new Set([
+  'logDownloadDoneExec',
+  'logDownloadDoneExtract',
+  'logOpenalExtracting',
+  'logStoreDownloadDoneInstalling',
+  'logStoreReinstallingWithDeps',
+  'logExeValidatedSilent',
+  'logExeValidatedInstalling',
+  'logJavaExtractingMsi',
+  'logJavaTry2'
+]);
+
+window.api.onInstallProgress(({ pkg, msg, msgKey, msgVars, type, progressId, installPct }) => {
   if (type === 'install-progress' && typeof installPct === 'number') {
     const card = getCardByInstall(pkg);
     if (!card) return;
@@ -625,19 +752,31 @@ window.api.onInstallProgress(({ pkg, msg, type, progressId, installPct }) => {
     return;
   }
 
-  appendLog('runtimes-log', `[${pkg}] ${msg}`, type, progressId);
+  appendLog('runtimes-log', msg, type, progressId, {
+    prefix: `[${pkg}] `,
+    key: msgKey,
+    vars: msgVars,
+    fallback: msg
+  });
 
   const card = getCardByInstall(pkg);
   if (!card) return;
   const progressFill = card.querySelector('.progress-fill');
   const progressBar = card.querySelector('.progress-bar');
 
-  if (progressFill && progressBar && msg && msg.includes('%')) {
-    const match = msg.match(/(\d+)%/);
-    if (match) {
+  const pctVal = msgVars && typeof msgVars.pct === 'number' ? msgVars.pct : null;
+  if (progressFill && progressBar) {
+    if (pctVal !== null) {
       progressBar.classList.remove('hidden');
-      const scaled = Math.round((parseInt(match[1], 10) / 100) * 40);
+      const scaled = Math.round((pctVal / 100) * 40);
       progressFill.style.width = scaled + '%';
+    } else if (msg && msg.includes('%')) {
+      const match = msg.match(/(\d+)%/);
+      if (match) {
+        progressBar.classList.remove('hidden');
+        const scaled = Math.round((parseInt(match[1], 10) / 100) * 40);
+        progressFill.style.width = scaled + '%';
+      }
     }
   }
 
@@ -650,17 +789,30 @@ window.api.onInstallProgress(({ pkg, msg, type, progressId, installPct }) => {
     setCardState(pkg, 'error');
   } else if (type === 'progress') {
     setCardState(pkg, 'downloading');
-  } else if (msg && (msg.includes('Executando instalador') || msg.includes('Extraindo') || msg.includes('Instalando pacote'))) {
+  } else if (
+    (msgKey && INSTALLING_LOG_KEYS.has(msgKey)) ||
+    (msg && (msg.includes('Executando instalador') || msg.includes('Extraindo') || msg.includes('Instalando pacote')))
+  ) {
     setCardState(pkg, 'installing');
   }
 });
 
-window.api.onTaskProgress(({ task, msg, type }) => {
-  appendLog('maintenance-log', `[${task}] ${msg}`, type);
+window.api.onTaskProgress(({ task, msg, msgKey, msgVars, type }) => {
+  appendLog('maintenance-log', msg, type, null, {
+    prefix: `[${task}] `,
+    key: msgKey,
+    vars: msgVars,
+    fallback: msg
+  });
 });
 
-window.api.onBackupProgress(({ msg, type }) => {
-  appendLog('backup-log', `[${Date.now()}] ${msg}`, type);
+window.api.onBackupProgress(({ msg, msgKey, msgVars, type }) => {
+  appendLog('backup-log', msg, type, null, {
+    prefix: `[${Date.now()}] `,
+    key: msgKey,
+    vars: msgVars,
+    fallback: msg
+  });
 });
 
 document.getElementById('create-restore-btn').addEventListener('click', async () => {
@@ -669,15 +821,18 @@ document.getElementById('create-restore-btn').addEventListener('click', async ()
   try {
     setGlobalInstallLock(true);
     btn.disabled = true;
-    appendLog('backup-log', t('backupCreating'), 'info');
+    appendLog('backup-log', '', 'info', null, { key: 'backupCreating' });
     scrollLogToBottom('backup-log');
     startSpinner('backup-log');
     const res = await window.api.createRestorePoint('Regirako Restore Point');
     stopSpinner('backup-log');
-    if (!res || !res.ok) appendLog('backup-log', t('backupError'), 'error');
+    if (!res || !res.ok) appendLog('backup-log', '', 'error', null, { key: 'backupError' });
   } catch (err) {
     stopSpinner('backup-log');
-    appendLog('backup-log', `Erro inesperado: ${err.message}`, 'error');
+    appendLog('backup-log', '', 'error', null, {
+      key: 'unexpectedError',
+      vars: { msg: err.message }
+    });
   } finally {
     btn.disabled = false;
     setGlobalInstallLock(false);

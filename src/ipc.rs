@@ -102,6 +102,20 @@ fn emit_event(proxy: &EventLoopProxy<AppEvent>, channel: &'static str, payload: 
     });
 }
 
+fn build_log_event(mut obj: Value, raw_msg: &str) -> Value {
+    let (msg_key, msg_vars, fallback) = system::unpack_i18n_msg(raw_msg);
+    if let Some(map) = obj.as_object_mut() {
+        map.insert("msg".to_string(), Value::String(fallback));
+        if let Some(k) = msg_key {
+            map.insert("msgKey".to_string(), Value::String(k));
+        }
+        if let Some(v) = msg_vars {
+            map.insert("msgVars".to_string(), v);
+        }
+    }
+    obj
+}
+
 pub fn handle_ipc_message(raw_body: &str, proxy: EventLoopProxy<AppEvent>) {
     let Ok(msg) = serde_json::from_str::<Value>(raw_body) else {
         return;
@@ -180,7 +194,7 @@ pub fn handle_ipc_message(raw_body: &str, proxy: EventLoopProxy<AppEvent>) {
                 emit_event(
                     &p_clone,
                     "task-progress",
-                    json!({ "task": "powerplan", "msg": msg_text, "type": kind }),
+                    build_log_event(json!({ "task": "powerplan", "type": kind }), msg_text),
                 );
             });
             send_reply(&proxy, id, res);
@@ -192,7 +206,7 @@ pub fn handle_ipc_message(raw_body: &str, proxy: EventLoopProxy<AppEvent>) {
                 emit_event(
                     &p_clone,
                     "task-progress",
-                    json!({ "task": "visual", "msg": msg_text, "type": kind }),
+                    build_log_event(json!({ "task": "visual", "type": kind }), msg_text),
                 );
             });
             send_reply(&proxy, id, res);
@@ -203,7 +217,7 @@ pub fn handle_ipc_message(raw_body: &str, proxy: EventLoopProxy<AppEvent>) {
                 emit_event(
                     &p_clone,
                     "task-progress",
-                    json!({ "task": "cleantemp", "msg": msg_text, "type": kind }),
+                    build_log_event(json!({ "task": "cleantemp", "type": kind }), msg_text),
                 );
             });
             send_reply(&proxy, id, res);
@@ -215,7 +229,7 @@ pub fn handle_ipc_message(raw_body: &str, proxy: EventLoopProxy<AppEvent>) {
                 emit_event(
                     &p_clone,
                     "backup-progress",
-                    json!({ "msg": msg_text, "type": kind }),
+                    build_log_event(json!({ "type": kind }), msg_text),
                 );
             });
             send_reply(&proxy, id, res);
@@ -227,7 +241,7 @@ pub fn handle_ipc_message(raw_body: &str, proxy: EventLoopProxy<AppEvent>) {
                 emit_event(
                     &p_clone,
                     "task-progress",
-                    json!({ "task": task, "msg": msg_text, "type": kind }),
+                    build_log_event(json!({ "task": task, "type": kind }), msg_text),
                 );
             });
             send_reply(&proxy, id, res);
@@ -245,12 +259,14 @@ pub fn handle_ipc_message(raw_body: &str, proxy: EventLoopProxy<AppEvent>) {
                     emit_event(
                         &p_msg,
                         "install-progress",
-                        json!({
-                            "pkg": pkg_msg,
-                            "msg": msg_text,
-                            "type": kind,
-                            "progressId": progress_id
-                        }),
+                        build_log_event(
+                            json!({
+                                "pkg": pkg_msg,
+                                "type": kind,
+                                "progressId": progress_id
+                            }),
+                            msg_text,
+                        ),
                     );
                 },
                 move |pct| {

@@ -1,3 +1,10 @@
+# v1.0.4 - Logs dinâmicos nos 4 idiomas e novos vídeos do Guia Rápido
+
+## Novidades desta versão
+
+- **Logs dinâmicos nos 4 idiomas (PT, EN, ES e RU)**: todas as mensagens das abas de instalação, manutenção e ponto de restauração (progresso, status, avisos, spinner e erros amigáveis) agora seguem o idioma selecionado no aplicativo — inclusive atualizando ao vivo todo o histórico já exibido nos logs ao trocar de idioma.
+- **Novos vídeos do Guia Rápido**: substituição dos 16 vídeos do Guia Rápido (`PT`, `EN`, `ES` e `RU`) embutidos no executável portátil, já atualizados com a identidade oficial **Regirako: Essential Pack**.
+
 # v1.0.3 - Correção do instalador XNA 4.0 e notificações detalhadas no Windows
 
 ## Novidades desta versão

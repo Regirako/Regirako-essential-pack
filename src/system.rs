@@ -26,6 +26,51 @@ const HIGH_PERFORMANCE_GUID: &str = "e9a42b02-d5df-448d-aa00-03f14749eb61";
 const BALANCED_GUID: &str = "381b4222-f694-41f0-9685-ff5bb260df2e";
 const POWER_SAVER_GUID: &str = "a1841308-3541-4fab-bc81-f71556f20b4a";
 const APP_USER_MODEL_ID: &str = "com.regirako.essentialpack";
+const I18N_MARKER: &str = "@@I18N@@";
+
+/// Encodes a localizable log/error message (`key` + `vars`) alongside a fallback string.
+pub fn i18n_msg(key: &str, vars: Value, fallback: &str) -> String {
+    let payload = json!({
+        "key": key,
+        "vars": vars,
+        "fallback": fallback,
+    });
+    format!("{I18N_MARKER}{payload}")
+}
+
+/// Unpacks an `i18n_msg` payload into `(optional_key, optional_vars, fallback_text)`.
+pub fn unpack_i18n_msg(raw: &str) -> (Option<String>, Option<Value>, String) {
+    if let Some(json_str) = raw.strip_prefix(I18N_MARKER) {
+        if let Ok(v) = serde_json::from_str::<Value>(json_str) {
+            let key = v["key"].as_str().map(|s| s.to_string());
+            let vars = v.get("vars").cloned().filter(|x| x.is_object());
+            let fallback = v["fallback"].as_str().unwrap_or(raw).to_string();
+            return (key, vars, fallback);
+        }
+    }
+    (None, None, raw.to_string())
+}
+
+/// Wraps a message (encoded with `i18n_msg` or plain text) inside a localized error prefix.
+pub fn format_err_i18n(msg: &str) -> String {
+    let (key_opt, vars_opt, fallback) = unpack_i18n_msg(msg);
+    if let Some(key) = key_opt {
+        i18n_msg(
+            "logErrNested",
+            json!({
+                "innerKey": key,
+                "innerVars": vars_opt.unwrap_or_else(|| json!({})),
+            }),
+            &format!("Erro: {fallback}"),
+        )
+    } else {
+        i18n_msg(
+            "logErrMsg",
+            json!({ "msg": fallback }),
+            &format!("Erro: {fallback}"),
+        )
+    }
+}
 
 fn to_wide_null(s: &str) -> Vec<u16> {
     OsStr::new(s)
@@ -477,18 +522,23 @@ pub fn set_power_plan<F>(mode: &str, send: F) -> Value
 where
     F: Fn(&str, &str),
 {
-    let label = if mode == "high" {
-        "Alto Desempenho"
-    } else {
-        "Equilibrado"
-    };
-    send(&format!("Aplicando plano de energia: {label}..."), "info");
-
     if mode == "high" {
+        send(
+            &i18n_msg(
+                "logPowerApplyingHigh",
+                json!({}),
+                "Aplicando plano de energia: Alto Desempenho...",
+            ),
+            "info",
+        );
         let active_before = run_command_hidden("powercfg.exe", &["/getactivescheme"], 10_000);
         if is_high_perf_text(&active_before.stdout) {
             send(
-                "O sistema já está usando um plano de Alto Desempenho. Nada a fazer.",
+                &i18n_msg(
+                    "logPowerAlreadyHigh",
+                    json!({}),
+                    "O sistema já está usando um plano de Alto Desempenho. Nada a fazer.",
+                ),
                 "success",
             );
             return json!({ "ok": true, "plan": "high" });
@@ -497,13 +547,21 @@ where
         let list = run_command_hidden("powercfg.exe", &["/list"], 10_000);
         let guid = if let Some(existing) = find_existing_high_performance_guid(&list.stdout) {
             send(
-                &format!("Plano Alto Desempenho já existe no sistema (GUID: {existing}). Usando ele."),
+                &i18n_msg(
+                    "logPowerExistingGuid",
+                    json!({ "guid": existing }),
+                    &format!("Plano Alto Desempenho já existe no sistema (GUID: {existing}). Usando ele."),
+                ),
                 "info",
             );
             existing
         } else {
             send(
-                "Plano Alto Desempenho não encontrado. Criando uma nova instância...",
+                &i18n_msg(
+                    "logPowerNotFound",
+                    json!({}),
+                    "Plano Alto Desempenho não encontrado. Criando uma nova instância...",
+                ),
                 "info",
             );
             let dup = run_command_hidden(
@@ -519,7 +577,11 @@ where
                 if let Some(m) = guid_rx.find(&dup.stdout) {
                     let created = m.as_str().to_string();
                     send(
-                        &format!("Novo plano Alto Desempenho criado (GUID: {created})."),
+                        &i18n_msg(
+                            "logPowerCreatedGuid",
+                            json!({ "guid": created }),
+                            &format!("Novo plano Alto Desempenho criado (GUID: {created})."),
+                        ),
                         "info",
                     );
                     created
@@ -539,25 +601,55 @@ where
         if set_res.code != 0 {
             let detail = first_non_empty(&set_res.stderr, &set_res.stdout)
                 .unwrap_or_else(|| format!("código {}", set_res.code));
-            send(&format!("Erro ao aplicar plano: {detail}"), "error");
+            send(
+                &i18n_msg(
+                    "logPowerApplyErr",
+                    json!({ "detail": detail }),
+                    &format!("Erro ao aplicar plano: {detail}"),
+                ),
+                "error",
+            );
             return json!({ "ok": false, "error": detail, "plan": "high" });
         }
         send(
-            "Plano de energia \"Alto Desempenho\" aplicado com sucesso.",
+            &i18n_msg(
+                "logPowerHighSuccess",
+                json!({}),
+                "Plano de energia \"Alto Desempenho\" aplicado com sucesso.",
+            ),
             "success",
         );
         return json!({ "ok": true, "plan": "high" });
     }
 
+    send(
+        &i18n_msg(
+            "logPowerApplyingBalanced",
+            json!({}),
+            "Aplicando plano de energia: Equilibrado...",
+        ),
+        "info",
+    );
     let set_res = run_command_hidden("powercfg.exe", &["/setactive", BALANCED_GUID], 15_000);
     if set_res.code != 0 {
         let detail = first_non_empty(&set_res.stderr, &set_res.stdout)
             .unwrap_or_else(|| format!("código {}", set_res.code));
-        send(&format!("Erro ao aplicar plano: {detail}"), "error");
+        send(
+            &i18n_msg(
+                "logPowerApplyErr",
+                json!({ "detail": detail }),
+                &format!("Erro ao aplicar plano: {detail}"),
+            ),
+            "error",
+        );
         return json!({ "ok": false, "error": detail, "plan": "balanced" });
     }
     send(
-        "Plano de energia \"Equilibrado\" aplicado com sucesso.",
+        &i18n_msg(
+            "logPowerBalancedSuccess",
+            json!({}),
+            "Plano de energia \"Equilibrado\" aplicado com sucesso.",
+        ),
         "success",
     );
     json!({ "ok": true, "plan": "balanced" })
@@ -594,14 +686,24 @@ pub fn set_visual_effects<F>(mode: &str, send: F) -> Value
 where
     F: Fn(&str, &str),
 {
-    let value: u32 = if mode == "performance" { 2 } else { 0 };
-    let label = if mode == "performance" {
-        "Modo Desempenho"
-    } else {
-        "Modo Padrão"
-    };
-
-    send(&format!("Ajustando efeitos visuais para: {label}..."), "info");
+    let is_perf = mode == "performance";
+    let value: u32 = if is_perf { 2 } else { 0 };
+    send(
+        &i18n_msg(
+            if is_perf {
+                "logVisualApplyingPerf"
+            } else {
+                "logVisualApplyingDefault"
+            },
+            json!({}),
+            if is_perf {
+                "Ajustando efeitos visuais para: Modo Desempenho..."
+            } else {
+                "Ajustando efeitos visuais para: Modo Padrão..."
+            },
+        ),
+        "info",
+    );
 
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let result = hkcu
@@ -611,14 +713,26 @@ where
     match result {
         Ok(()) => {
             send(
-                &format!("Efeitos visuais ajustados para \"{label}\"."),
+                &i18n_msg(
+                    if is_perf {
+                        "logVisualPerfSuccess"
+                    } else {
+                        "logVisualDefaultSuccess"
+                    },
+                    json!({}),
+                    if is_perf {
+                        "Efeitos visuais ajustados para \"Modo Desempenho\"."
+                    } else {
+                        "Efeitos visuais ajustados para \"Modo Padrão\"."
+                    },
+                ),
                 "success",
             );
             json!({ "ok": true, "mode": mode })
         }
         Err(e) => {
             let msg = e.to_string();
-            send(&format!("Erro: {msg}"), "error");
+            send(&format_err_i18n(&msg), "error");
             json!({ "ok": false, "error": msg, "mode": mode })
         }
     }
@@ -664,7 +778,11 @@ where
     F: Fn(&str, &str),
 {
     send(
-        "Iniciando limpeza permanente de arquivos temporários...",
+        &i18n_msg(
+            "logCleanTempStart",
+            json!({}),
+            "Iniciando limpeza permanente de arquivos temporários...",
+        ),
         "info",
     );
 
@@ -703,25 +821,47 @@ where
         if !dir.exists() {
             continue;
         }
-        send(&format!("Analisando: {}", dir.display()), "info");
+        let dir_str = dir.display().to_string();
+        send(
+            &i18n_msg(
+                "logCleanTempScanning",
+                json!({ "dir": dir_str }),
+                &format!("Analisando: {dir_str}"),
+            ),
+            "info",
+        );
 
         if fs::read_dir(&dir).is_err() {
             send(
-                &format!("Não foi possível ler {}", dir.display()),
+                &i18n_msg(
+                    "logCleanTempReadErr",
+                    json!({ "dir": dir_str }),
+                    &format!("Não foi possível ler {dir_str}"),
+                ),
                 "error",
             );
             continue;
         }
 
         clean_dir_recursive(&dir, &mut total_freed, &mut total_deleted, &mut total_errors);
-        send(&format!("Limpo: {}", dir.display()), "success");
+        send(
+            &i18n_msg(
+                "logCleanTempCleaned",
+                json!({ "dir": dir_str }),
+                &format!("Limpo: {dir_str}"),
+            ),
+            "success",
+        );
     }
 
-    let mb = (total_freed as f64) / 1024.0 / 1024.0;
+    let mb = format!("{:.2}", (total_freed as f64) / 1024.0 / 1024.0);
     send(
-        &format!(
-            "Limpeza concluída. {:.2} MB liberados em {} arquivos. {} arquivos em uso foram ignorados.",
-            mb, total_deleted, total_errors
+        &i18n_msg(
+            "logCleanTempDone",
+            json!({ "mb": mb, "deleted": total_deleted, "errors": total_errors }),
+            &format!(
+                "Limpeza concluída. {mb} MB liberados em {total_deleted} arquivos. {total_errors} arquivos em uso foram ignorados."
+            ),
         ),
         "success",
     );
@@ -745,7 +885,14 @@ where
         .take(200)
         .collect();
 
-    send("Criando ponto de restauração...", "info");
+    send(
+        &i18n_msg(
+            "logRestoreCreating",
+            json!({}),
+            "Criando ponto de restauração...",
+        ),
+        "info",
+    );
 
     let ps_script = if is_admin() {
         format!(
@@ -766,11 +913,18 @@ where
     if res.code != 0 {
         let err_msg = first_non_empty(&res.stderr, &res.stdout)
             .unwrap_or_else(|| format!("código {}", res.code));
-        send(&format!("Erro: {err_msg}"), "error");
+        send(&format_err_i18n(&err_msg), "error");
         return json!({ "ok": false, "error": err_msg });
     }
 
-    send("Ponto de restauração criado com sucesso.", "success");
+    send(
+        &i18n_msg(
+            "logRestoreCreated",
+            json!({}),
+            "Ponto de restauração criado com sucesso.",
+        ),
+        "success",
+    );
     json!({ "ok": true })
 }
 
@@ -799,33 +953,46 @@ pub fn run_task<F>(task: &str, send: F) -> Value
 where
     F: Fn(&str, &str),
 {
-    let (start_msg, cmd_str, done_msg) = match task {
+    let (start_key, start_fallback, cmd_str, done_key, done_fallback) = match task {
         "sfc" => (
+            "logTaskSfcStart",
             "Executando sfc /scannow em janela elevada...",
             "sfc /scannow",
+            "logTaskSfcDone",
             "Comando sfc /scannow iniciado. Aguarde a conclusão na janela do CMD.",
         ),
         "dism" => (
+            "logTaskDismStart",
             "Executando DISM /Online /Cleanup-Image /RestoreHealth em janela elevada...",
             "DISM /Online /Cleanup-Image /RestoreHealth",
+            "logTaskDismDone",
             "Comando DISM iniciado. Aguarde a conclusão na janela do CMD.",
         ),
         "flushdns" => (
+            "logTaskFlushdnsStart",
             "Executando ipconfig /flushdns em janela elevada...",
             "ipconfig /flushdns",
+            "logTaskFlushdnsDone",
             "Comando ipconfig /flushdns iniciado. Aguarde a conclusão na janela do CMD.",
         ),
         _ => return json!({ "ok": true }),
     };
 
-    send(start_msg, "info");
+    send(&i18n_msg(start_key, json!({}), start_fallback), "info");
     match launch_elevated_command(cmd_str) {
         Ok(()) => {
-            send(done_msg, "success");
+            send(&i18n_msg(done_key, json!({}), done_fallback), "success");
             json!({ "ok": true })
         }
         Err(e) => {
-            send(&format!("Erro ao executar comando: {e}"), "error");
+            send(
+                &i18n_msg(
+                    "logTaskExecErr",
+                    json!({ "err": e }),
+                    &format!("Erro ao executar comando: {e}"),
+                ),
+                "error",
+            );
             json!({ "ok": false, "error": e })
         }
     }
@@ -892,5 +1059,23 @@ mod tests {
         let filtered = filter_physical_gpus(gpus);
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].name, "NVIDIA GeForce RTX 3060");
+    }
+
+    #[test]
+    fn encodes_and_unpacks_i18n_log_messages() {
+        let encoded = i18n_msg("logTest", json!({ "pct": 42 }), "Baixando... 42%");
+        let (k, v, f) = unpack_i18n_msg(&encoded);
+        assert_eq!(k.as_deref(), Some("logTest"));
+        assert_eq!(v.unwrap()["pct"], 42);
+        assert_eq!(f, "Baixando... 42%");
+
+        let wrapped = format_err_i18n(&encoded);
+        let (wk, wv, wf) = unpack_i18n_msg(&wrapped);
+        assert_eq!(wk.as_deref(), Some("logErrNested"));
+        assert_eq!(wv.unwrap()["innerKey"], "logTest");
+        assert_eq!(wf, "Erro: Baixando... 42%");
+
+        let (pk, pv, pf) = unpack_i18n_msg("raw OS error");
+        assert!(pk.is_none() && pv.is_none() && pf == "raw OS error");
     }
 }

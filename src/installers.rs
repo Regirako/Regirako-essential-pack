@@ -1,6 +1,6 @@
 use crate::system::{
-    decode_console_bytes, get_msi_registered_package_name, is_real_pe_executable, open_external,
-    run_command_hidden, CREATE_NO_WINDOW,
+    decode_console_bytes, format_err_i18n, get_msi_registered_package_name, i18n_msg,
+    is_real_pe_executable, open_external, run_command_hidden, unpack_i18n_msg, CREATE_NO_WINDOW,
 };
 use regex::Regex;
 use reqwest::blocking::Client;
@@ -43,7 +43,14 @@ pub fn build_http_client(timeout_secs: u64) -> Result<Client, String> {
         .timeout(Duration::from_secs(timeout_secs))
         .use_native_tls()
         .build()
-        .map_err(|e| format!("Falha ao inicializar cliente HTTP: {e}"))
+        .map_err(|e| {
+            let err = e.to_string();
+            i18n_msg(
+                "logHttpClientInitErr",
+                json!({ "err": err }),
+                &format!("Falha ao inicializar cliente HTTP: {err}"),
+            )
+        })
 }
 
 pub fn download_file<F>(client: &Client, url: &str, dest: &Path, on_progress: F) -> Result<u64, String>
@@ -55,10 +62,22 @@ where
         .header(USER_AGENT, BROWSER_UA)
         .header(ACCEPT, "application/octet-stream,application/x-msdownload,*/*")
         .send()
-        .map_err(|e| format!("Erro na requisição de download: {e}"))?;
+        .map_err(|e| {
+            let err = e.to_string();
+            i18n_msg(
+                "logDownloadReqErr",
+                json!({ "err": err }),
+                &format!("Erro na requisição de download: {err}"),
+            )
+        })?;
 
     if !resp.status().is_success() {
-        return Err(format!("Download retornou status HTTP {}", resp.status()));
+        let status = resp.status().to_string();
+        return Err(i18n_msg(
+            "logDownloadHttpStatus",
+            json!({ "status": status }),
+            &format!("Download retornou status HTTP {status}"),
+        ));
     }
 
     let total: u64 = resp
@@ -72,22 +91,39 @@ where
         let _ = fs::create_dir_all(parent);
     }
 
-    let file = File::create(dest).map_err(|e| format!("Erro ao criar arquivo: {e}"))?;
+    let file = File::create(dest).map_err(|e| {
+        let err = e.to_string();
+        i18n_msg(
+            "logFileCreateErr",
+            json!({ "err": err }),
+            &format!("Erro ao criar arquivo: {err}"),
+        )
+    })?;
     let mut writer = BufWriter::new(file);
     let mut buf = [0u8; 64 * 1024];
     let mut received: u64 = 0;
     let mut last_sent: i16 = -1;
 
     loop {
-        let n = resp
-            .read(&mut buf)
-            .map_err(|e| format!("Erro durante download: {e}"))?;
+        let n = resp.read(&mut buf).map_err(|e| {
+            let err = e.to_string();
+            i18n_msg(
+                "logDownloadReadErr",
+                json!({ "err": err }),
+                &format!("Erro durante download: {err}"),
+            )
+        })?;
         if n == 0 {
             break;
         }
-        writer
-            .write_all(&buf[..n])
-            .map_err(|e| format!("Erro ao gravar arquivo: {e}"))?;
+        writer.write_all(&buf[..n]).map_err(|e| {
+            let err = e.to_string();
+            i18n_msg(
+                "logFileWriteErr",
+                json!({ "err": err }),
+                &format!("Erro ao gravar arquivo: {err}"),
+            )
+        })?;
         received += n as u64;
         if total > 0 {
             let pct = (((received as f64) / (total as f64)) * 100.0)
@@ -100,9 +136,14 @@ where
         }
     }
 
-    writer
-        .flush()
-        .map_err(|e| format!("Erro ao finalizar arquivo: {e}"))?;
+    writer.flush().map_err(|e| {
+        let err = e.to_string();
+        i18n_msg(
+            "logFileFlushErr",
+            json!({ "err": err }),
+            &format!("Erro ao finalizar arquivo: {err}"),
+        )
+    })?;
     Ok(received)
 }
 
@@ -217,6 +258,16 @@ where
     result
 }
 
+fn spawn_err_msg(r: SpawnResult) -> String {
+    r.error.unwrap_or_else(|| {
+        i18n_msg(
+            "logInstallerExitCode",
+            json!({ "code": r.code }),
+            &format!("Instalador retornou código {}", r.code),
+        )
+    })
+}
+
 fn head_check(client: &Client, url: &str) -> (bool, u16, u64) {
     match client.head(url).header(USER_AGENT, BROWSER_UA).send() {
         Ok(resp) => {
@@ -236,7 +287,14 @@ fn head_check(client: &Client, url: &str) -> (bool, u16, u64) {
 fn extract_zip_native(zip_path: &Path, dest_dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
     let file = File::open(zip_path).map_err(|e| e.to_string())?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("ZIP inválido: {e}"))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| {
+        let err = e.to_string();
+        i18n_msg(
+            "logInvalidZip",
+            json!({ "err": err }),
+            &format!("ZIP inválido: {err}"),
+        )
+    })?;
 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
@@ -289,7 +347,12 @@ fn http_get_github_json(client: &Client, url: &str) -> Result<Value, String> {
         .send()
         .map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
-        return Err(format!("GitHub API retornou status HTTP {}", resp.status()));
+        let status = resp.status().to_string();
+        return Err(i18n_msg(
+            "logGithubHttpStatus",
+            json!({ "status": status }),
+            &format!("GitHub API retornou status HTTP {status}"),
+        ));
     }
     resp.json().map_err(|e| e.to_string())
 }
@@ -303,9 +366,11 @@ fn http_get_html(client: &Client, url: &str) -> Result<String, String> {
         .send()
         .map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
-        return Err(format!(
-            "Servidor retornou status HTTP {} para {url}",
-            resp.status()
+        let status = resp.status().to_string();
+        return Err(i18n_msg(
+            "logServerHttpStatus",
+            json!({ "status": status, "url": url }),
+            &format!("Servidor retornou status HTTP {status} para {url}"),
         ));
     }
     resp.text().map_err(|e| e.to_string())
@@ -324,7 +389,13 @@ fn get_visual_cpp_url(client: &Client) -> Result<String, String> {
         })
         .and_then(|a| a["browser_download_url"].as_str())
         .map(|s| s.to_string())
-        .ok_or_else(|| "Não foi possível localizar o asset.".to_string())
+        .ok_or_else(|| {
+            i18n_msg(
+                "logAssetNotFound",
+                json!({}),
+                "Não foi possível localizar o asset.",
+            )
+        })
 }
 
 fn get_openal_soft_url(client: &Client) -> Result<(String, String), String> {
@@ -333,9 +404,9 @@ fn get_openal_soft_url(client: &Client) -> Result<(String, String), String> {
         "https://api.github.com/repos/kcat/openal-soft/releases/latest",
     )?;
     let version = json["tag_name"].as_str().unwrap_or("latest").to_string();
-    let assets = json["assets"]
-        .as_array()
-        .ok_or_else(|| "Lista de assets vazia.".to_string())?;
+    let assets = json["assets"].as_array().ok_or_else(|| {
+        i18n_msg("logEmptyAssetList", json!({}), "Lista de assets vazia.")
+    })?;
 
     let exact_rx = Regex::new(r"(?i)openal-soft-[\d.]+-bin\.zip$").unwrap();
     let bin_rx = Regex::new(r"(?i)bin\.zip$").unwrap();
@@ -369,14 +440,22 @@ fn get_openal_soft_url(client: &Client) -> Result<(String, String), String> {
     let url = picked
         .and_then(|a| a["browser_download_url"].as_str())
         .ok_or_else(|| {
-            "Não foi possível localizar o pacote binário do OpenAL Soft no GitHub.".to_string()
+            i18n_msg(
+                "logOpenalNotFound",
+                json!({}),
+                "Não foi possível localizar o pacote binário do OpenAL Soft no GitHub.",
+            )
         })?;
     Ok((url.to_string(), version))
 }
 
 fn get_xna_url(client: &Client, send: &dyn Fn(&str, &str, Option<&str>)) -> Result<String, String> {
     send(
-        "Consultando a página oficial do Microsoft XNA Framework 4.0...",
+        &i18n_msg(
+            "logXnaSearching",
+            json!({}),
+            "Consultando a página oficial do Microsoft XNA Framework 4.0...",
+        ),
         "info",
         None,
     );
@@ -393,19 +472,39 @@ fn get_xna_url(client: &Client, send: &dyn Fn(&str, &str, Option<&str>)) -> Resu
     for rx in patterns {
         if let Some(m) = rx.find(&html) {
             let url = m.as_str().to_string();
-            send(&format!("Link oficial encontrado: {url}"), "info", None);
+            send(
+                &i18n_msg(
+                    "logOfficialLinkFound",
+                    json!({ "url": url }),
+                    &format!("Link oficial encontrado: {url}"),
+                ),
+                "info",
+                None,
+            );
             return Ok(url);
         }
     }
 
-    Err("Não foi possível localizar o link direto do XNA Framework 4.0 na página oficial da Microsoft.".to_string())
+    Err(i18n_msg(
+        "logXnaUrlNotFound",
+        json!({}),
+        "Não foi possível localizar o link direto do XNA Framework 4.0 na página oficial da Microsoft.",
+    ))
 }
 
 fn get_dotnet_sdk_url(
     client: &Client,
     send: &dyn Fn(&str, &str, Option<&str>),
 ) -> Result<(String, String), String> {
-    send("Consultando a página oficial do .NET 10.0...", "info", None);
+    send(
+        &i18n_msg(
+            "logDotnetSearching",
+            json!({}),
+            "Consultando a página oficial do .NET 10.0...",
+        ),
+        "info",
+        None,
+    );
     let html = http_get_html(client, "https://dotnet.microsoft.com/pt-br/download/dotnet/10.0")?;
 
     let sdk_rx = Regex::new(r"(?i)sdk-(10\.\d+\.\d+)-windows-x64-installer").unwrap();
@@ -427,10 +526,11 @@ fn get_dotnet_sdk_url(
     }
 
     if versions_set.is_empty() {
-        return Err(
-            "Não foi possível localizar a versão atual do .NET 10.0 SDK na página oficial."
-                .to_string(),
-        );
+        return Err(i18n_msg(
+            "logDotnetVersionNotFound",
+            json!({}),
+            "Não foi possível localizar a versão atual do .NET 10.0 SDK na página oficial.",
+        ));
     }
 
     let mut versions: Vec<String> = versions_set.into_iter().collect();
@@ -449,31 +549,55 @@ fn get_dotnet_sdk_url(
     for v in versions {
         let cdn_url =
             format!("https://builds.dotnet.microsoft.com/dotnet/Sdk/{v}/dotnet-sdk-{v}-win-x64.exe");
-        send(&format!("Verificando CDN oficial para SDK {v}..."), "info", None);
+        send(
+            &i18n_msg(
+                "logDotnetCheckingCdn",
+                json!({ "ver": v }),
+                &format!("Verificando CDN oficial para SDK {v}..."),
+            ),
+            "info",
+            None,
+        );
         let (ok, status, length) = head_check(client, &cdn_url);
         if ok {
-            let mb = (length as f64) / 1024.0 / 1024.0;
+            let mb = format!("{:.2}", (length as f64) / 1024.0 / 1024.0);
             send(
-                &format!("Versão confirmada: SDK {v} ({mb:.2} MB no servidor)"),
+                &i18n_msg(
+                    "logDotnetConfirmed",
+                    json!({ "ver": v, "mb": mb }),
+                    &format!("Versão confirmada: SDK {v} ({mb} MB no servidor)"),
+                ),
                 "info",
                 None,
             );
             return Ok((cdn_url, v));
         }
         send(
-            &format!("SDK {v} não disponível no CDN (status {status}). Tentando versão anterior..."),
+            &i18n_msg(
+                "logDotnetCdnMissing",
+                json!({ "ver": v, "status": status }),
+                &format!("SDK {v} não disponível no CDN (status {status}). Tentando versão anterior..."),
+            ),
             "error",
             None,
         );
     }
 
     send(
-        "Não foi possível acessar o CDN oficial. Abrindo a página de download no navegador...",
+        &i18n_msg(
+            "logDotnetCdnFallbackBrowser",
+            json!({}),
+            "Não foi possível acessar o CDN oficial. Abrindo a página de download no navegador...",
+        ),
         "error",
         None,
     );
     let _ = open_external("https://dotnet.microsoft.com/pt-br/download/dotnet/10.0");
-    Err("Todos os links do CDN oficial falharam. A página de download foi aberta no navegador para download manual.".to_string())
+    Err(i18n_msg(
+        "logDotnetAllCdnFailed",
+        json!({}),
+        "Todos os links do CDN oficial falharam. A página de download foi aberta no navegador para download manual.",
+    ))
 }
 
 fn parse_java_offline_64_url(html: &str) -> Option<String> {
@@ -514,15 +638,35 @@ fn get_java_offline_url(
     client: &Client,
     send: &dyn Fn(&str, &str, Option<&str>),
 ) -> Result<String, String> {
-    send("Consultando a página oficial do Java...", "info", None);
+    send(
+        &i18n_msg(
+            "logJavaSearching",
+            json!({}),
+            "Consultando a página oficial do Java...",
+        ),
+        "info",
+        None,
+    );
     let html = http_get_html(client, "https://www.java.com/pt-br/download/manual.jsp")?;
 
     if let Some(url) = parse_java_offline_64_url(&html) {
-        send(&format!("Link oficial encontrado: {url}"), "info", None);
+        send(
+            &i18n_msg(
+                "logOfficialLinkFound",
+                json!({ "url": url }),
+                &format!("Link oficial encontrado: {url}"),
+            ),
+            "info",
+            None,
+        );
         return Ok(url);
     }
 
-    Err("Não foi possível localizar o link direto do Java (Windows Off-line 64 bits) na página oficial.".to_string())
+    Err(i18n_msg(
+        "logJavaUrlNotFound",
+        json!({}),
+        "Não foi possível localizar o link direto do Java (Windows Off-line 64 bits) na página oficial.",
+    ))
 }
 
 fn install_java_exe(
@@ -530,7 +674,11 @@ fn install_java_exe(
     send: &dyn Fn(&str, &str, Option<&str>),
 ) -> Result<(), String> {
     send(
-        "Tentativa 1: executando instalador com /s (silencioso)...",
+        &i18n_msg(
+            "logJavaTry1",
+            json!({}),
+            "Tentativa 1: executando instalador com /s (silencioso)...",
+        ),
         "info",
         None,
     );
@@ -546,9 +694,13 @@ fn install_java_exe(
     }
 
     send(
-        &format!(
-            "Tentativa 1 falhou (código {}). Tentando extrair o MSI interno...",
-            r1.code
+        &i18n_msg(
+            "logJavaTry1Fail",
+            json!({ "code": r1.code }),
+            &format!(
+                "Tentativa 1 falhou (código {}). Tentando extrair o MSI interno...",
+                r1.code
+            ),
         ),
         "error",
         None,
@@ -557,7 +709,15 @@ fn install_java_exe(
     let temp_extract = PathBuf::from(format!("{}_extract", installer_path.display()));
     let _ = fs::create_dir_all(&temp_extract);
 
-    send("Extraindo MSI interno do instalador do Java...", "info", None);
+    send(
+        &i18n_msg(
+            "logJavaExtractingMsi",
+            json!({}),
+            "Extraindo MSI interno do instalador do Java...",
+        ),
+        "info",
+        None,
+    );
     let _ = spawn_installer(
         installer_path,
         &["/s", "/extract"],
@@ -574,8 +734,24 @@ fn install_java_exe(
 
     if let Some(msi) = msi_path {
         let msi_str = msi.to_string_lossy().to_string();
-        send(&format!("MSI localizado: {msi_str}"), "info", None);
-        send("Tentativa 2: instalando MSI via msiexec...", "info", None);
+        send(
+            &i18n_msg(
+                "logJavaMsiFound",
+                json!({ "path": msi_str }),
+                &format!("MSI localizado: {msi_str}"),
+            ),
+            "info",
+            None,
+        );
+        send(
+            &i18n_msg(
+                "logJavaTry2",
+                json!({}),
+                "Tentativa 2: instalando MSI via msiexec...",
+            ),
+            "info",
+            None,
+        );
         let r3 = spawn_installer(
             Path::new("msiexec.exe"),
             &["/i", &msi_str, "/qn", "/norestart"],
@@ -587,15 +763,27 @@ fn install_java_exe(
             return Ok(());
         }
         send(
-            &format!("Todas as tentativas falharam (código {}).", r3.code),
+            &i18n_msg(
+                "logJavaAllFailed",
+                json!({ "code": r3.code }),
+                &format!("Todas as tentativas falharam (código {}).", r3.code),
+            ),
             "error",
             None,
         );
-        return Err("Não foi possível instalar o Java silenciosamente. Tente executar o instalador manualmente.".to_string());
+        return Err(i18n_msg(
+            "logJavaManualErr",
+            json!({}),
+            "Não foi possível instalar o Java silenciosamente. Tente executar o instalador manualmente.",
+        ));
     }
 
     send(
-        "Não foi possível extrair o MSI. Tentando instalação interativa...",
+        &i18n_msg(
+            "logJavaInteractive",
+            json!({}),
+            "Não foi possível extrair o MSI. Tentando instalação interativa...",
+        ),
         "error",
         None,
     );
@@ -610,11 +798,19 @@ fn install_java_exe(
         return Ok(());
     }
     send(
-        &format!("Todas as tentativas falharam (código {}).", r2.code),
+        &i18n_msg(
+            "logJavaAllFailed",
+            json!({ "code": r2.code }),
+            &format!("Todas as tentativas falharam (código {}).", r2.code),
+        ),
         "error",
         None,
     );
-    Err("Não foi possível instalar o Java silenciosamente. Tente executar o instalador manualmente.".to_string())
+    Err(i18n_msg(
+        "logJavaManualErr",
+        json!({}),
+        "Não foi possível instalar o Java silenciosamente. Tente executar o instalador manualmente.",
+    ))
 }
 
 fn store_app_info(pkg: &str) -> Option<(&'static str, &'static str)> {
@@ -635,7 +831,15 @@ fn fetch_store_links(
     product_id: &str,
     send: &dyn Fn(&str, &str, Option<&str>),
 ) -> Result<Vec<(String, String)>, String> {
-    send("Consultando catálogo oficial da Microsoft Store...", "info", None);
+    send(
+        &i18n_msg(
+            "logStoreQuerying",
+            json!({}),
+            "Consultando catálogo oficial da Microsoft Store...",
+        ),
+        "info",
+        None,
+    );
 
     let body = format!("type=ProductId&url={product_id}&ring=Retail&lang=en-US");
     let mut html = String::new();
@@ -689,14 +893,15 @@ fn fetch_store_links(
             40_000,
         );
         if res.code != 0 || res.stdout.is_empty() {
-            return Err(format!(
-                "curl falhou (código {}): {}",
-                res.code,
-                if res.stderr.trim().is_empty() {
-                    "sem resposta"
-                } else {
-                    res.stderr.trim()
-                }
+            let detail = if res.stderr.trim().is_empty() {
+                "sem resposta"
+            } else {
+                res.stderr.trim()
+            };
+            return Err(i18n_msg(
+                "logStoreCurlFailed",
+                json!({ "code": res.code, "detail": detail }),
+                &format!("curl falhou (código {}): {detail}", res.code),
             ));
         }
         html = res.stdout;
@@ -705,11 +910,19 @@ fn fetch_store_links(
     let links = parse_store_html_links(&html);
 
     if links.is_empty() {
-        return Err("Nenhum pacote encontrado no catálogo da Store.".to_string());
+        return Err(i18n_msg(
+            "logStoreNoPackages",
+            json!({}),
+            "Nenhum pacote encontrado no catálogo da Store.",
+        ));
     }
 
     send(
-        &format!("Encontrados {} pacotes disponíveis.", links.len()),
+        &i18n_msg(
+            "logStorePackagesCount",
+            json!({ "count": links.len() }),
+            &format!("Encontrados {} pacotes disponíveis.", links.len()),
+        ),
         "info",
         None,
     );
@@ -792,9 +1005,21 @@ fn pick_best_package(
     };
 
     let Some(c) = chosen else {
-        return Err("Nenhum pacote .msixbundle ou .appxbundle encontrado.".to_string());
+        return Err(i18n_msg(
+            "logStoreNoBundle",
+            json!({}),
+            "Nenhum pacote .msixbundle ou .appxbundle encontrado.",
+        ));
     };
-    send(&format!("Pacote principal selecionado: {}", c.1), "info", None);
+    send(
+        &i18n_msg(
+            "logStorePickedMain",
+            json!({ "file": c.1 }),
+            &format!("Pacote principal selecionado: {}", c.1),
+        ),
+        "info",
+        None,
+    );
     Ok(c)
 }
 
@@ -891,6 +1116,17 @@ fn classify_appx_error(raw: &str) -> (&'static str, &'static str) {
         );
     }
     ("unknown", "O Windows não conseguiu instalar este pacote.")
+}
+
+fn appx_error_i18n_key(kind: &str) -> &'static str {
+    match kind {
+        "already-newer" => "logStoreAlreadyNewer",
+        "missing-deps" => "logStoreMissingDeps",
+        "install-failed" => "logStoreInstallFailed",
+        "in-use" => "logStoreInUse",
+        "bad-signature" => "logStoreBadSig",
+        _ => "logStoreUnknownErr",
+    }
 }
 
 fn install_appx_package<F>(
@@ -997,8 +1233,9 @@ where
     let client = match build_http_client(180) {
         Ok(c) => c,
         Err(e) => {
-            send(&format!("Erro: {e}"), "error", None);
-            return json!({ "ok": false, "error": e });
+            let (_, _, plain) = unpack_i18n_msg(&e);
+            send(&format_err_i18n(&e), "error", None);
+            return json!({ "ok": false, "error": plain });
         }
     };
 
@@ -1008,15 +1245,35 @@ where
         match pkg {
             "directx" => {
                 let pid = format!("directx-{}", now_millis());
-                send("Iniciando download do DirectX End-User Runtime...", "info", None);
+                send(
+                    &i18n_msg(
+                        "logDirectxStart",
+                        json!({}),
+                        "Iniciando download do DirectX End-User Runtime...",
+                    ),
+                    "info",
+                    None,
+                );
                 let url = "https://download.microsoft.com/download/1/7/1/1718CCC4-6315-4D8E-9543-8E28A4E18C4C/dxwebsetup.exe";
                 let file = temp_base.with_extension("exe");
                 download_file(&client, url, &file, |p| {
-                    send(&format!("Baixando DirectX... {p}%"), "progress", Some(&pid));
+                    send(
+                        &i18n_msg(
+                            "logDownloadingPkg",
+                            json!({ "name": "DirectX", "pct": p }),
+                            &format!("Baixando DirectX... {p}%"),
+                        ),
+                        "progress",
+                        Some(&pid),
+                    );
                 })?;
                 let done_id = format!("{pid}-done");
                 send(
-                    "Download concluído. Executando instalador...",
+                    &i18n_msg(
+                        "logDownloadDoneExec",
+                        json!({}),
+                        "Download concluído. Executando instalador...",
+                    ),
                     "info",
                     Some(&done_id),
                 );
@@ -1028,28 +1285,50 @@ where
                     true,
                 );
                 if !r.ok {
-                    return Err(r
-                        .error
-                        .unwrap_or_else(|| format!("Instalador retornou código {}", r.code)));
+                    return Err(spawn_err_msg(r));
                 }
-                send("DirectX instalado com sucesso.", "success", None);
+                send(
+                    &i18n_msg(
+                        "logDirectxSuccess",
+                        json!({}),
+                        "DirectX instalado com sucesso.",
+                    ),
+                    "success",
+                    None,
+                );
                 Ok(())
             }
             "vcredist" => {
                 let pid = format!("vcredist-{}", now_millis());
-                send("Buscando última versão do VisualCppRedist AIO...", "info", None);
+                send(
+                    &i18n_msg(
+                        "logVcredistStart",
+                        json!({}),
+                        "Buscando última versão do VisualCppRedist AIO...",
+                    ),
+                    "info",
+                    None,
+                );
                 let url = get_visual_cpp_url(&client)?;
                 let file = temp_base.with_extension("exe");
                 download_file(&client, &url, &file, |p| {
                     send(
-                        &format!("Baixando Visual C++ AIO... {p}%"),
+                        &i18n_msg(
+                            "logDownloadingPkg",
+                            json!({ "name": "Visual C++ AIO", "pct": p }),
+                            &format!("Baixando Visual C++ AIO... {p}%"),
+                        ),
                         "progress",
                         Some(&pid),
                     );
                 })?;
                 let done_id = format!("{pid}-done");
                 send(
-                    "Download concluído. Executando instalador...",
+                    &i18n_msg(
+                        "logDownloadDoneExec",
+                        json!({}),
+                        "Download concluído. Executando instalador...",
+                    ),
                     "info",
                     Some(&done_id),
                 );
@@ -1061,17 +1340,27 @@ where
                     true,
                 );
                 if !r.ok {
-                    return Err(r
-                        .error
-                        .unwrap_or_else(|| format!("Instalador retornou código {}", r.code)));
+                    return Err(spawn_err_msg(r));
                 }
-                send("Visual C++ AIO instalado com sucesso.", "success", None);
+                send(
+                    &i18n_msg(
+                        "logVcredistSuccess",
+                        json!({}),
+                        "Visual C++ AIO instalado com sucesso.",
+                    ),
+                    "success",
+                    None,
+                );
                 Ok(())
             }
             "netframework" => {
                 let pid = format!("netframework-{}", now_millis());
                 send(
-                    "Iniciando download do .NET Framework 4.8.1 Runtime...",
+                    &i18n_msg(
+                        "logNetfxStart",
+                        json!({}),
+                        "Iniciando download do .NET Framework 4.8.1 Runtime...",
+                    ),
                     "info",
                     None,
                 );
@@ -1079,14 +1368,22 @@ where
                 let file = temp_base.with_extension("exe");
                 download_file(&client, url, &file, |p| {
                     send(
-                        &format!("Baixando .NET Framework 4.8.1... {p}%"),
+                        &i18n_msg(
+                            "logDownloadingPkg",
+                            json!({ "name": ".NET Framework 4.8.1", "pct": p }),
+                            &format!("Baixando .NET Framework 4.8.1... {p}%"),
+                        ),
                         "progress",
                         Some(&pid),
                     );
                 })?;
                 let done_id = format!("{pid}-done");
                 send(
-                    "Download concluído. Executando instalador...",
+                    &i18n_msg(
+                        "logDownloadDoneExec",
+                        json!({}),
+                        "Download concluído. Executando instalador...",
+                    ),
                     "info",
                     Some(&done_id),
                 );
@@ -1098,11 +1395,17 @@ where
                     true,
                 );
                 if !r.ok {
-                    return Err(r
-                        .error
-                        .unwrap_or_else(|| format!("Instalador retornou código {}", r.code)));
+                    return Err(spawn_err_msg(r));
                 }
-                send(".NET Framework 4.8.1 instalado com sucesso.", "success", None);
+                send(
+                    &i18n_msg(
+                        "logNetfxSuccess",
+                        json!({}),
+                        ".NET Framework 4.8.1 instalado com sucesso.",
+                    ),
+                    "success",
+                    None,
+                );
                 Ok(())
             }
             "xna" => {
@@ -1111,40 +1414,80 @@ where
 
                 let pid = format!("xna-{}", now_millis());
                 let url = get_xna_url(&client, &send)?;
-                send(&format!("Download: {url}"), "info", None);
+                send(
+                    &i18n_msg(
+                        "logDownloadUrl",
+                        json!({ "url": url }),
+                        &format!("Download: {url}"),
+                    ),
+                    "info",
+                    None,
+                );
                 fs::create_dir_all(&temp_base).map_err(|e| e.to_string())?;
                 let canonical_file = temp_base.join("xnafx40_redist.msi");
                 let size = download_file(&client, &url, &canonical_file, |p| {
                     send(
-                        &format!("Baixando XNA Framework 4.0... {p}%"),
+                        &i18n_msg(
+                            "logDownloadingPkg",
+                            json!({ "name": "XNA Framework 4.0", "pct": p }),
+                            &format!("Baixando XNA Framework 4.0... {p}%"),
+                        ),
                         "progress",
                         Some(&pid),
                     );
                 })?;
+                let saved_str = canonical_file.display().to_string();
                 send(
-                    &format!("Arquivo salvo: {}", canonical_file.display()),
+                    &i18n_msg(
+                        "logFileSaved",
+                        json!({ "path": saved_str }),
+                        &format!("Arquivo salvo: {saved_str}"),
+                    ),
                     "info",
                     None,
                 );
+                let mb = format!("{:.2}", (size as f64) / 1024.0 / 1024.0);
                 send(
-                    &format!("Tamanho baixado: {:.2} MB", (size as f64) / 1024.0 / 1024.0),
+                    &i18n_msg(
+                        "logFileSizeMb",
+                        json!({ "mb": mb }),
+                        &format!("Tamanho baixado: {mb} MB"),
+                    ),
                     "info",
                     None,
                 );
                 if !canonical_file.exists() {
-                    return Err("O arquivo baixado não foi encontrado.".to_string());
+                    return Err(i18n_msg(
+                        "logDownloadedNotFound",
+                        json!({}),
+                        "O arquivo baixado não foi encontrado.",
+                    ));
                 }
                 if size < 100_000 || !is_real_msi_package(&canonical_file) {
                     send(
-                        &format!("Aviso: o arquivo baixado ({size} bytes) não é um pacote MSI válido."),
+                        &i18n_msg(
+                            "logXnaInvalidWarn",
+                            json!({ "size": size }),
+                            &format!(
+                                "Aviso: o arquivo baixado ({size} bytes) não é um pacote MSI válido."
+                            ),
+                        ),
                         "error",
                         None,
                     );
-                    return Err("Download inválido do XNA Framework. Tente novamente.".to_string());
+                    return Err(i18n_msg(
+                        "logXnaInvalidErr",
+                        json!({}),
+                        "Download inválido do XNA Framework. Tente novamente.",
+                    ));
                 }
                 let done_id = format!("{pid}-done");
                 send(
-                    "Download concluído. Executando instalador...",
+                    &i18n_msg(
+                        "logDownloadDoneExec",
+                        json!({}),
+                        "Download concluído. Executando instalador...",
+                    ),
                     "info",
                     Some(&done_id),
                 );
@@ -1183,7 +1526,11 @@ where
                             .unwrap_or(false))
                 {
                     send(
-                        "Instalação anterior do XNA detectada; reparando registro do pacote...",
+                        &i18n_msg(
+                            "logXnaRepairing",
+                            json!({}),
+                            "Instalação anterior do XNA detectada; reparando registro do pacote...",
+                        ),
                         "info",
                         None,
                     );
@@ -1206,14 +1553,24 @@ where
 
                 if !r.ok {
                     if let Some(detail) = extract_msi_log_error(&log_path) {
-                        send(&format!("Detalhe MSI: {detail}"), "error", None);
+                        send(
+                            &i18n_msg(
+                                "logXnaMsiDetail",
+                                json!({ "detail": detail }),
+                                &format!("Detalhe MSI: {detail}"),
+                            ),
+                            "error",
+                            None,
+                        );
                     }
-                    return Err(r
-                        .error
-                        .unwrap_or_else(|| format!("Instalador retornou código {}", r.code)));
+                    return Err(spawn_err_msg(r));
                 }
                 send(
-                    "Microsoft XNA Framework 4.0 instalado com sucesso.",
+                    &i18n_msg(
+                        "logXnaSuccess",
+                        json!({}),
+                        "Microsoft XNA Framework 4.0 instalado com sucesso.",
+                    ),
                     "success",
                     None,
                 );
@@ -1222,46 +1579,122 @@ where
             "openal" => {
                 let pid = format!("openal-{}", now_millis());
                 send(
-                    "Buscando a versão mais recente do OpenAL Soft no GitHub...",
+                    &i18n_msg(
+                        "logOpenalStart",
+                        json!({}),
+                        "Buscando a versão mais recente do OpenAL Soft no GitHub...",
+                    ),
                     "info",
                     None,
                 );
                 let (url, version) = get_openal_soft_url(&client)?;
-                send(&format!("Versão encontrada: {version}"), "info", None);
-                send(&format!("Download: {url}"), "info", None);
+                send(
+                    &i18n_msg(
+                        "logVersionFound",
+                        json!({ "ver": version }),
+                        &format!("Versão encontrada: {version}"),
+                    ),
+                    "info",
+                    None,
+                );
+                send(
+                    &i18n_msg(
+                        "logDownloadUrl",
+                        json!({ "url": url }),
+                        &format!("Download: {url}"),
+                    ),
+                    "info",
+                    None,
+                );
 
                 let file = temp_base.with_extension("zip");
                 let size = download_file(&client, &url, &file, |p| {
                     send(
-                        &format!("Baixando OpenAL Soft... {p}%"),
+                        &i18n_msg(
+                            "logDownloadingPkg",
+                            json!({ "name": "OpenAL Soft", "pct": p }),
+                            &format!("Baixando OpenAL Soft... {p}%"),
+                        ),
                         "progress",
                         Some(&pid),
                     );
                 })?;
-                send(&format!("Arquivo salvo: {}", file.display()), "info", None);
+                let saved_str = file.display().to_string();
                 send(
-                    &format!("Tamanho baixado: {:.2} KB", (size as f64) / 1024.0),
+                    &i18n_msg(
+                        "logFileSaved",
+                        json!({ "path": saved_str }),
+                        &format!("Arquivo salvo: {saved_str}"),
+                    ),
+                    "info",
+                    None,
+                );
+                let kb = format!("{:.2}", (size as f64) / 1024.0);
+                send(
+                    &i18n_msg(
+                        "logFileSizeKb",
+                        json!({ "kb": kb }),
+                        &format!("Tamanho baixado: {kb} KB"),
+                    ),
                     "info",
                     None,
                 );
                 if !file.exists() {
-                    return Err("O arquivo baixado não foi encontrado.".to_string());
+                    return Err(i18n_msg(
+                        "logDownloadedNotFound",
+                        json!({}),
+                        "O arquivo baixado não foi encontrado.",
+                    ));
                 }
                 if size < 50_000 {
                     send(
-                        &format!("Aviso: o arquivo baixado é muito pequeno ({size} bytes). Provavelmente é uma página HTML."),
+                        &i18n_msg(
+                            "logSmallHtmlWarn",
+                            json!({ "size": size }),
+                            &format!(
+                                "Aviso: o arquivo baixado é muito pequeno ({size} bytes). Provavelmente é uma página HTML."
+                            ),
+                        ),
                         "error",
                         None,
                     );
-                    return Err("Download do OpenAL Soft inválido. Tente novamente.".to_string());
+                    return Err(i18n_msg(
+                        "logOpenalInvalidErr",
+                        json!({}),
+                        "Download do OpenAL Soft inválido. Tente novamente.",
+                    ));
                 }
 
                 let done_id = format!("{pid}-done");
-                send("Download concluído. Extraindo arquivo...", "info", Some(&done_id));
+                send(
+                    &i18n_msg(
+                        "logDownloadDoneExtract",
+                        json!({}),
+                        "Download concluído. Extraindo arquivo...",
+                    ),
+                    "info",
+                    Some(&done_id),
+                );
                 let extract_dir = PathBuf::from(format!("{}_extract", temp_base.display()));
-                send("Extraindo pacote OpenAL Soft em Rust...", "info", None);
+                send(
+                    &i18n_msg(
+                        "logOpenalExtracting",
+                        json!({}),
+                        "Extraindo pacote OpenAL Soft em Rust...",
+                    ),
+                    "info",
+                    None,
+                );
                 extract_zip_native(&file, &extract_dir)?;
-                send("Extração concluída com sucesso.", "success", None);
+                send(
+                    &i18n_msg(
+                        "logExtractSuccess",
+                        json!({}),
+                        "Extração concluída com sucesso.",
+                    ),
+                    "success",
+                    None,
+                );
 
                 let all_files = find_files_recursive(&extract_dir);
                 let find_dll = |name: &str, arch_hint: Option<&str>| -> Option<PathBuf> {
@@ -1293,38 +1726,85 @@ where
                 let system32 = PathBuf::from(&sys_root).join("System32");
                 let syswow64 = PathBuf::from(&sys_root).join("SysWOW64");
 
-                let dll_x64 = find_dll("OpenAL32.dll", Some("win64"))
-                    .ok_or_else(|| "A DLL OpenAL32.dll não foi encontrada dentro do pacote OpenAL Soft.".to_string())?;
-                send(&format!("OpenAL32.dll localizada: {}", dll_x64.display()), "info", None);
+                let dll_x64 = find_dll("OpenAL32.dll", Some("win64")).ok_or_else(|| {
+                    i18n_msg(
+                        "logOpenalMissingDll",
+                        json!({}),
+                        "A DLL OpenAL32.dll não foi encontrada dentro do pacote OpenAL Soft.",
+                    )
+                })?;
+                let dll_path = dll_x64.display().to_string();
+                send(
+                    &i18n_msg(
+                        "logOpenalFoundDll",
+                        json!({ "path": dll_path }),
+                        &format!("OpenAL32.dll localizada: {dll_path}"),
+                    ),
+                    "info",
+                    None,
+                );
 
                 if !is_real_pe_executable(&dll_x64) {
-                    return Err("A DLL OpenAL32.dll extraída não é um arquivo PE válido.".to_string());
+                    return Err(i18n_msg(
+                        "logOpenalInvalidPe",
+                        json!({}),
+                        "A DLL OpenAL32.dll extraída não é um arquivo PE válido.",
+                    ));
                 }
 
+                let sys32_str = system32.display().to_string();
                 send(
-                    &format!("Copiando OpenAL32.dll (x64) para {}...", system32.display()),
+                    &i18n_msg(
+                        "logOpenalCopyingSystem32",
+                        json!({ "dir": sys32_str }),
+                        &format!("Copiando OpenAL32.dll (x64) para {sys32_str}..."),
+                    ),
                     "info",
                     None,
                 );
                 fs::copy(&dll_x64, system32.join("OpenAL32.dll")).map_err(|e| {
-                    format!("Falha ao copiar OpenAL32.dll: {e}. Verifique se o Regirako está sendo executado como Administrador.")
+                    let err = e.to_string();
+                    i18n_msg(
+                        "logOpenalCopySystem32Err",
+                        json!({ "err": err }),
+                        &format!("Falha ao copiar OpenAL32.dll: {err}. Verifique se o Regirako está sendo executado como Administrador."),
+                    )
                 })?;
-                send("OpenAL32.dll instalada em System32.", "success", None);
+                send(
+                    &i18n_msg(
+                        "logOpenalInstalledSystem32",
+                        json!({ "file": "OpenAL32.dll" }),
+                        "OpenAL32.dll instalada em System32.",
+                    ),
+                    "success",
+                    None,
+                );
 
                 for extra_name in ["wrap_oal.dll", "soft_oal.dll"] {
                     if let Some(src) = find_dll(extra_name, Some("win64")) {
                         if is_real_pe_executable(&src) {
                             match fs::copy(&src, system32.join(extra_name)) {
                                 Ok(_) => send(
-                                    &format!("{extra_name} instalada em System32."),
+                                    &i18n_msg(
+                                        "logOpenalInstalledSystem32",
+                                        json!({ "file": extra_name }),
+                                        &format!("{extra_name} instalada em System32."),
+                                    ),
                                     "success",
                                     None,
                                 ),
-                                Err(e) => send(
-                                    &format!("Aviso: não foi possível copiar {extra_name}: {e}"),
-                                    "error",
-                                    None,
-                                ),
+                                Err(e) => {
+                                    let err = e.to_string();
+                                    send(
+                                        &i18n_msg(
+                                            "logOpenalCopyWarn",
+                                            json!({ "file": extra_name, "err": err }),
+                                            &format!("Aviso: não foi possível copiar {extra_name}: {err}"),
+                                        ),
+                                        "error",
+                                        None,
+                                    );
+                                }
                             }
                         }
                     }
@@ -1338,7 +1818,11 @@ where
                                 && fs::copy(&src32, syswow64.join(dll32_name)).is_ok()
                             {
                                 send(
-                                    &format!("{dll32_name} (x86) instalada em SysWOW64."),
+                                    &i18n_msg(
+                                        "logOpenalInstalledSyswow64",
+                                        json!({ "file": dll32_name }),
+                                        &format!("{dll32_name} (x86) instalada em SysWOW64."),
+                                    ),
                                     "success",
                                     None,
                                 );
@@ -1347,87 +1831,207 @@ where
                     }
                 }
 
-                send("OpenAL Soft instalado com sucesso.", "success", None);
+                send(
+                    &i18n_msg(
+                        "logOpenalSuccess",
+                        json!({}),
+                        "OpenAL Soft instalado com sucesso.",
+                    ),
+                    "success",
+                    None,
+                );
                 Ok(())
             }
             "java" => {
                 let pid = format!("java-{}", now_millis());
                 let url = get_java_offline_url(&client, &send)?;
-                send(&format!("Download: {url}"), "info", None);
+                send(
+                    &i18n_msg(
+                        "logDownloadUrl",
+                        json!({ "url": url }),
+                        &format!("Download: {url}"),
+                    ),
+                    "info",
+                    None,
+                );
                 let file = temp_base.with_extension("exe");
                 let size = download_file(&client, &url, &file, |p| {
                     send(
-                        &format!("Baixando Java (Windows Off-line 64 bits)... {p}%"),
+                        &i18n_msg(
+                            "logDownloadingPkg",
+                            json!({ "name": "Java (x64)", "pct": p }),
+                            &format!("Baixando Java (Windows Off-line 64 bits)... {p}%"),
+                        ),
                         "progress",
                         Some(&pid),
                     );
                 })?;
-                send(&format!("Arquivo salvo: {}", file.display()), "info", None);
+                let saved_str = file.display().to_string();
                 send(
-                    &format!("Tamanho baixado: {:.2} MB", (size as f64) / 1024.0 / 1024.0),
+                    &i18n_msg(
+                        "logFileSaved",
+                        json!({ "path": saved_str }),
+                        &format!("Arquivo salvo: {saved_str}"),
+                    ),
+                    "info",
+                    None,
+                );
+                let mb = format!("{:.2}", (size as f64) / 1024.0 / 1024.0);
+                send(
+                    &i18n_msg(
+                        "logFileSizeMb",
+                        json!({ "mb": mb }),
+                        &format!("Tamanho baixado: {mb} MB"),
+                    ),
                     "info",
                     None,
                 );
                 if !file.exists() {
-                    return Err("O arquivo baixado não foi encontrado.".to_string());
+                    return Err(i18n_msg(
+                        "logDownloadedNotFound",
+                        json!({}),
+                        "O arquivo baixado não foi encontrado.",
+                    ));
                 }
                 if size < 1024 * 1024 {
                     send(
-                        &format!("Aviso: o arquivo baixado é muito pequeno ({size} bytes). Provavelmente é uma página HTML."),
+                        &i18n_msg(
+                            "logSmallHtmlWarn",
+                            json!({ "size": size }),
+                            &format!(
+                                "Aviso: o arquivo baixado é muito pequeno ({size} bytes). Provavelmente é uma página HTML."
+                            ),
+                        ),
                         "error",
                         None,
                     );
-                    return Err("Download inválido do Java. Tente novamente.".to_string());
+                    return Err(i18n_msg(
+                        "logJavaInvalidErr",
+                        json!({}),
+                        "Download inválido do Java. Tente novamente.",
+                    ));
                 }
                 if !is_real_pe_executable(&file) {
-                    return Err("O conteúdo baixado não é um .exe válido.".to_string());
+                    return Err(i18n_msg(
+                        "logInvalidExeErr",
+                        json!({}),
+                        "O conteúdo baixado não é um .exe válido.",
+                    ));
                 }
                 let done_id = format!("{pid}-done");
                 send(
-                    "Arquivo validado como executável Windows. Iniciando instalação silenciosa...",
+                    &i18n_msg(
+                        "logExeValidatedSilent",
+                        json!({}),
+                        "Arquivo validado como executável Windows. Iniciando instalação silenciosa...",
+                    ),
                     "info",
                     Some(&done_id),
                 );
                 install_java_exe(&file, &send)?;
-                send("Java instalado com sucesso.", "success", None);
+                send(
+                    &i18n_msg(
+                        "logJavaSuccess",
+                        json!({}),
+                        "Java instalado com sucesso.",
+                    ),
+                    "success",
+                    None,
+                );
                 Ok(())
             }
             "dotnetsdk" => {
                 let pid = format!("dotnetsdk-{}", now_millis());
-                send("Buscando versão mais recente do .NET 10.0 SDK...", "info", None);
+                send(
+                    &i18n_msg(
+                        "logDotnetStart",
+                        json!({}),
+                        "Buscando versão mais recente do .NET 10.0 SDK...",
+                    ),
+                    "info",
+                    None,
+                );
                 let (url, ver) = get_dotnet_sdk_url(&client, &send)?;
-                send(&format!("Download: {url}"), "info", None);
+                send(
+                    &i18n_msg(
+                        "logDownloadUrl",
+                        json!({ "url": url }),
+                        &format!("Download: {url}"),
+                    ),
+                    "info",
+                    None,
+                );
                 let file = temp_base.with_extension("exe");
                 let size = download_file(&client, &url, &file, |p| {
                     send(
-                        &format!("Baixando .NET 10.0 SDK... {p}%"),
+                        &i18n_msg(
+                            "logDownloadingPkg",
+                            json!({ "name": ".NET 10.0 SDK", "pct": p }),
+                            &format!("Baixando .NET 10.0 SDK... {p}%"),
+                        ),
                         "progress",
                         Some(&pid),
                     );
                 })?;
-                send(&format!("Arquivo salvo: {}", file.display()), "info", None);
+                let saved_str = file.display().to_string();
                 send(
-                    &format!("Tamanho baixado: {:.2} MB", (size as f64) / 1024.0 / 1024.0),
+                    &i18n_msg(
+                        "logFileSaved",
+                        json!({ "path": saved_str }),
+                        &format!("Arquivo salvo: {saved_str}"),
+                    ),
+                    "info",
+                    None,
+                );
+                let mb = format!("{:.2}", (size as f64) / 1024.0 / 1024.0);
+                send(
+                    &i18n_msg(
+                        "logFileSizeMb",
+                        json!({ "mb": mb }),
+                        &format!("Tamanho baixado: {mb} MB"),
+                    ),
                     "info",
                     None,
                 );
                 if !file.exists() {
-                    return Err("O arquivo baixado não foi encontrado.".to_string());
+                    return Err(i18n_msg(
+                        "logDownloadedNotFound",
+                        json!({}),
+                        "O arquivo baixado não foi encontrado.",
+                    ));
                 }
                 if size < 1024 * 1024 {
                     send(
-                        &format!("Aviso: o arquivo baixado é muito pequeno ({size} bytes). Provavelmente é uma página HTML, não um instalador."),
+                        &i18n_msg(
+                            "logSmallHtmlWarn",
+                            json!({ "size": size }),
+                            &format!(
+                                "Aviso: o arquivo baixado é muito pequeno ({size} bytes). Provavelmente é uma página HTML, não um instalador."
+                            ),
+                        ),
                         "error",
                         None,
                     );
-                    return Err("Download inválido: a Microsoft devolveu uma página em vez do instalador. Tente novamente ou abra a página no navegador.".to_string());
+                    return Err(i18n_msg(
+                        "logDotnetHtmlErr",
+                        json!({}),
+                        "Download inválido: a Microsoft devolveu uma página em vez do instalador. Tente novamente ou abra a página no navegador.",
+                    ));
                 }
                 if !is_real_pe_executable(&file) {
-                    return Err("O conteúdo baixado não é um .exe. Abra a URL no navegador para baixar manualmente.".to_string());
+                    return Err(i18n_msg(
+                        "logInvalidExeOpenBrowserErr",
+                        json!({}),
+                        "O conteúdo baixado não é um .exe. Abra a URL no navegador para baixar manualmente.",
+                    ));
                 }
                 let done_id = format!("{pid}-done");
                 send(
-                    "Arquivo validado como executável Windows. Instalando...",
+                    &i18n_msg(
+                        "logExeValidatedInstalling",
+                        json!({}),
+                        "Arquivo validado como executável Windows. Instalando...",
+                    ),
                     "info",
                     Some(&done_id),
                 );
@@ -1440,27 +2044,79 @@ where
                 );
                 if !r.ok {
                     let detail = r.error.unwrap_or_else(|| format!("código {}", r.code));
-                    send(&format!("Falha ao executar instalador: {detail}"), "error", None);
-                    return Err("O instalador do .NET não pôde ser executado. Verifique se o Windows permite executar arquivos baixados em %TEMP%.".to_string());
+                    send(
+                        &i18n_msg(
+                            "logInstallerExecFailed",
+                            json!({ "detail": detail }),
+                            &format!("Falha ao executar instalador: {detail}"),
+                        ),
+                        "error",
+                        None,
+                    );
+                    return Err(i18n_msg(
+                        "logDotnetTempExecErr",
+                        json!({}),
+                        "O instalador do .NET não pôde ser executado. Verifique se o Windows permite executar arquivos baixados em %TEMP%.",
+                    ));
                 }
-                send(&format!(".NET 10.0 SDK {ver} instalado com sucesso."), "success", None);
+                send(
+                    &i18n_msg(
+                        "logDotnetSuccess",
+                        json!({ "ver": ver }),
+                        &format!(".NET 10.0 SDK {ver} instalado com sucesso."),
+                    ),
+                    "success",
+                    None,
+                );
                 Ok(())
             }
             _ => {
                 if let Some((product_id, app_name)) = store_app_info(pkg) {
-                    send(&format!("Preparando Microsoft Store: {app_name}..."), "info", None);
+                    send(
+                        &i18n_msg(
+                            "logStorePreparing",
+                            json!({ "app": app_name }),
+                            &format!("Preparando Microsoft Store: {app_name}..."),
+                        ),
+                        "info",
+                        None,
+                    );
                     let links = fetch_store_links(&client, product_id, &send)?;
                     let (main_url, main_name) = pick_best_package(&links, &send)?;
                     fs::create_dir_all(&temp_base).map_err(|e| e.to_string())?;
                     let main_path = temp_base.join(&main_name);
 
                     let pid = format!("store-{product_id}-{}", now_millis());
-                    send(&format!("Baixando {main_name}... 0%"), "progress", Some(&pid));
+                    send(
+                        &i18n_msg(
+                            "logDownloadingPkg",
+                            json!({ "name": main_name, "pct": 0 }),
+                            &format!("Baixando {main_name}... 0%"),
+                        ),
+                        "progress",
+                        Some(&pid),
+                    );
                     download_file(&client, &main_url, &main_path, |p| {
-                        send(&format!("Baixando {main_name}... {p}%"), "progress", Some(&pid));
+                        send(
+                            &i18n_msg(
+                                "logDownloadingPkg",
+                                json!({ "name": main_name, "pct": p }),
+                                &format!("Baixando {main_name}... {p}%"),
+                            ),
+                            "progress",
+                            Some(&pid),
+                        );
                     })?;
 
-                    send("Download concluído. Instalando pacote...", "info", None);
+                    send(
+                        &i18n_msg(
+                            "logStoreDownloadDoneInstalling",
+                            json!({}),
+                            "Download concluído. Instalando pacote...",
+                        ),
+                        "info",
+                        None,
+                    );
                     let first_try =
                         install_appx_package(&main_path, &[], estimate_ms("store"), send_pct.clone());
                     let final_res = match first_try {
@@ -1471,9 +2127,13 @@ where
                                 first_try
                             } else {
                                 send(
-                                    &format!(
-                                        "Dependências ausentes detectadas. Baixando {} pacote(s) de suporte...",
-                                        deps.len()
+                                    &i18n_msg(
+                                        "logStoreMissingDepsDownloading",
+                                        json!({ "count": deps.len() }),
+                                        &format!(
+                                            "Dependências ausentes detectadas. Baixando {} pacote(s) de suporte...",
+                                            deps.len()
+                                        ),
                                     ),
                                     "info",
                                     None,
@@ -1484,14 +2144,34 @@ where
                                 for (dep_url, dep_name) in deps {
                                     let dpath = deps_dir.join(&dep_name);
                                     let dpid = format!("store-dep-{}-{}", product_id, now_millis());
-                                    send(&format!("Baixando {dep_name}... 0%"), "progress", Some(&dpid));
+                                    send(
+                                        &i18n_msg(
+                                            "logDownloadingPkg",
+                                            json!({ "name": dep_name, "pct": 0 }),
+                                            &format!("Baixando {dep_name}... 0%"),
+                                        ),
+                                        "progress",
+                                        Some(&dpid),
+                                    );
                                     download_file(&client, &dep_url, &dpath, |p| {
-                                        send(&format!("Baixando {dep_name}... {p}%"), "progress", Some(&dpid));
+                                        send(
+                                            &i18n_msg(
+                                                "logDownloadingPkg",
+                                                json!({ "name": dep_name, "pct": p }),
+                                                &format!("Baixando {dep_name}... {p}%"),
+                                            ),
+                                            "progress",
+                                            Some(&dpid),
+                                        );
                                     })?;
                                     dep_paths.push(dpath);
                                 }
                                 send(
-                                    "Reinstalando pacote principal com dependências...",
+                                    &i18n_msg(
+                                        "logStoreReinstallingWithDeps",
+                                        json!({}),
+                                        "Reinstalando pacote principal com dependências...",
+                                    ),
                                     "info",
                                     None,
                                 );
@@ -1508,13 +2188,30 @@ where
 
                     match final_res {
                         Ok(()) => {
-                            send(&format!("{app_name} instalado com sucesso."), "success", None);
+                            send(
+                                &i18n_msg(
+                                    "logStoreInstalledSuccess",
+                                    json!({ "app": app_name }),
+                                    &format!("{app_name} instalado com sucesso."),
+                                ),
+                                "success",
+                                None,
+                            );
                             Ok(())
                         }
                         Err(raw_err) => {
                             let (kind, friendly) = classify_appx_error(&raw_err);
+                            let err_key = appx_error_i18n_key(kind);
                             if kind == "already-newer" {
-                                send(&format!("{app_name}: {friendly}"), "success", None);
+                                send(
+                                    &i18n_msg(
+                                        "logStoreAppStatus",
+                                        json!({ "app": app_name, "statusKey": err_key }),
+                                        &format!("{app_name}: {friendly}"),
+                                    ),
+                                    "success",
+                                    None,
+                                );
                                 return Ok(());
                             }
                             let short_err: String = clean_ps_output(&raw_err)
@@ -1527,13 +2224,29 @@ where
                                 .take(300)
                                 .collect();
                             if !short_err.is_empty() {
-                                send(&format!("Detalhes técnicos: {short_err}"), "error", None);
+                                send(
+                                    &i18n_msg(
+                                        "logStoreTechDetails",
+                                        json!({ "detail": short_err }),
+                                        &format!("Detalhes técnicos: {short_err}"),
+                                    ),
+                                    "error",
+                                    None,
+                                );
                             }
-                            Err(format!("{app_name}: {friendly}"))
+                            Err(i18n_msg(
+                                "logStoreAppStatus",
+                                json!({ "app": app_name, "statusKey": err_key }),
+                                &format!("{app_name}: {friendly}"),
+                            ))
                         }
                     }
                 } else {
-                    Err(format!("Pacote desconhecido: {pkg}"))
+                    Err(i18n_msg(
+                        "logUnknownPkg",
+                        json!({ "pkg": pkg }),
+                        &format!("Pacote desconhecido: {pkg}"),
+                    ))
                 }
             }
         }
@@ -1544,8 +2257,9 @@ where
     match outcome {
         Ok(()) => json!({ "ok": true }),
         Err(msg) => {
-            send(&format!("Erro: {msg}"), "error", None);
-            json!({ "ok": false, "error": msg })
+            let (_, _, plain_err) = unpack_i18n_msg(&msg);
+            send(&format_err_i18n(&msg), "error", None);
+            json!({ "ok": false, "error": plain_err })
         }
     }
 }
