@@ -1,6 +1,6 @@
 [package]
 name = "regirako-essential-pack"
-version = "1.0.4"
+version = "1.0.5"
 edition = "2021"
 description = "Regirako: Essential Pack"
 authors = ["Regirako"]

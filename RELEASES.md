@@ -1,3 +1,9 @@
+# v1.0.5 - Correções no Guia Rápido (Bug Fix)
+
+## Correções desta versão
+
+- **Bug Fix no Guia Rápido**: corrigido um problema de mapeamento na reprodução dos vídeos tutoriais entre etapas e idiomas (`PT`, `EN`, `ES` e `RU`), garantindo que cada guia exiba corretamente o vídeo correspondente.
+
 # v1.0.4 - Logs dinâmicos nos 4 idiomas e novos vídeos do Guia Rápido
 
 ## Novidades desta versão
