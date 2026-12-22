@@ -563,6 +563,41 @@ where
     }
 }
 
+fn clean_dir_recursive(dir: &Path, freed: &mut u64, deleted: &mut u64, errors: &mut u64) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        *errors += 1;
+        return;
+    };
+    for entry_res in entries {
+        let Ok(entry) = entry_res else {
+            *errors += 1;
+            continue;
+        };
+        let full = entry.path();
+        let Ok(ft) = entry.file_type() else {
+            *errors += 1;
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        if ft.is_dir() {
+            clean_dir_recursive(&full, freed, deleted, errors);
+            if fs::remove_dir(&full).is_err() {
+                *errors += 1;
+            }
+        } else {
+            let size = fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
+            if fs::remove_file(&full).is_ok() {
+                *freed += size;
+                *deleted += 1;
+            } else {
+                *errors += 1;
+            }
+        }
+    }
+}
+
 pub fn clean_temp_files<F>(send: F) -> Value
 where
     F: Fn(&str, &str),
@@ -609,57 +644,15 @@ where
         }
         send(&format!("Analisando: {}", dir.display()), "info");
 
-        let entries = match fs::read_dir(&dir) {
-            Ok(rd) => rd,
-            Err(e) => {
-                send(
-                    &format!("Não foi possível ler {}: {}", dir.display(), e),
-                    "error",
-                );
-                continue;
-            }
-        };
-
-        for entry_res in entries {
-            let Ok(entry) = entry_res else {
-                total_errors += 1;
-                continue;
-            };
-            let full = entry.path();
-            let Ok(ft) = entry.file_type() else {
-                total_errors += 1;
-                continue;
-            };
-
-            if ft.is_dir() {
-                if let Ok(sub_entries) = fs::read_dir(&full) {
-                    for sub_res in sub_entries.flatten() {
-                        let sub_full = sub_res.path();
-                        if sub_res.file_type().map(|t| t.is_file()).unwrap_or(false) {
-                            let size = fs::metadata(&sub_full).map(|m| m.len()).unwrap_or(0);
-                            if fs::remove_file(&sub_full).is_ok() {
-                                total_freed += size;
-                                total_deleted += 1;
-                            } else {
-                                total_errors += 1;
-                            }
-                        }
-                    }
-                }
-                if fs::remove_dir(&full).is_err() {
-                    total_errors += 1;
-                }
-            } else {
-                let size = fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
-                if fs::remove_file(&full).is_ok() {
-                    total_freed += size;
-                    total_deleted += 1;
-                } else {
-                    total_errors += 1;
-                }
-            }
+        if fs::read_dir(&dir).is_err() {
+            send(
+                &format!("Não foi possível ler {}", dir.display()),
+                "error",
+            );
+            continue;
         }
 
+        clean_dir_recursive(&dir, &mut total_freed, &mut total_deleted, &mut total_errors);
         send(&format!("Limpo: {}", dir.display()), "success");
     }
 

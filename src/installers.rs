@@ -11,8 +11,7 @@ use std::io::{BufWriter, Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
@@ -112,6 +111,62 @@ struct SpawnResult {
     error: Option<String>,
 }
 
+struct ProgressTicker {
+    state: Arc<(Mutex<bool>, Condvar)>,
+    handle: Option<std::thread::JoinHandle<()>>,
+    cb: Option<Arc<dyn Fn(u8) + Send + Sync>>,
+}
+
+impl ProgressTicker {
+    fn start(est_ms: u64, on_progress: Option<Arc<dyn Fn(u8) + Send + Sync>>) -> Self {
+        let state = Arc::new((Mutex::new(false), Condvar::new()));
+        let handle = on_progress.as_ref().map(|cb_ref| {
+            let state_clone = Arc::clone(&state);
+            let cb = Arc::clone(cb_ref);
+            std::thread::spawn(move || {
+                let start = Instant::now();
+                let (lock, cvar) = &*state_clone;
+                let mut stopped = lock.lock().unwrap_or_else(|e| e.into_inner());
+                while !*stopped {
+                    let (guard, _) = cvar
+                        .wait_timeout(stopped, Duration::from_secs(1))
+                        .unwrap_or_else(|e| e.into_inner());
+                    stopped = guard;
+                    if *stopped {
+                        break;
+                    }
+                    let elapsed = start.elapsed().as_millis() as f64;
+                    let ratio = (elapsed / (est_ms.max(1) as f64)).min(1.0);
+                    let pct = (ratio * 95.0).round().min(95.0) as u8;
+                    cb(pct);
+                }
+            })
+        });
+        Self {
+            state,
+            handle,
+            cb: on_progress,
+        }
+    }
+
+    fn finish(mut self, success: bool) {
+        {
+            let (lock, cvar) = &*self.state;
+            let mut stopped = lock.lock().unwrap_or_else(|e| e.into_inner());
+            *stopped = true;
+            cvar.notify_all();
+        }
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+        if success {
+            if let Some(cb) = self.cb {
+                cb(100);
+            }
+        }
+    }
+}
+
 fn spawn_installer<F>(
     file_path: &Path,
     args: &[&str],
@@ -122,24 +177,8 @@ fn spawn_installer<F>(
 where
     F: Fn(u8) + Send + Sync + 'static,
 {
-    let stop = Arc::new(AtomicBool::new(false));
-    let timer_handle = on_progress.map(|cb| {
-        let stop_flag = Arc::clone(&stop);
-        std::thread::spawn(move || {
-            let start = Instant::now();
-            while !stop_flag.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_secs(1));
-                if stop_flag.load(Ordering::Relaxed) {
-                    break;
-                }
-                let elapsed = start.elapsed().as_millis() as f64;
-                let ratio = (elapsed / (est_ms.max(1) as f64)).min(1.0);
-                let pct = (ratio * 95.0).round().min(95.0) as u8;
-                cb(pct);
-            }
-            cb(100);
-        })
-    });
+    let cb_arc = on_progress.map(|cb| Arc::new(cb) as Arc<dyn Fn(u8) + Send + Sync>);
+    let ticker = ProgressTicker::start(est_ms, cb_arc);
 
     let mut cmd = Command::new(file_path);
     cmd.args(args)
@@ -173,10 +212,7 @@ where
         },
     };
 
-    stop.store(true, Ordering::Relaxed);
-    if let Some(h) = timer_handle {
-        let _ = h.join();
-    }
+    ticker.finish(result.ok);
     result
 }
 
@@ -245,13 +281,40 @@ fn find_first_with_ext(dir: &Path, ext_no_dot: &str) -> Option<PathBuf> {
     })
 }
 
-fn get_visual_cpp_url(client: &Client) -> Result<String, String> {
+fn http_get_github_json(client: &Client, url: &str) -> Result<Value, String> {
     let resp = client
-        .get("https://api.github.com/repos/abbodi1406/vcredist/releases/latest")
+        .get(url)
         .header(USER_AGENT, "Regirako")
         .send()
         .map_err(|e| e.to_string())?;
-    let json: Value = resp.json().map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("GitHub API retornou status HTTP {}", resp.status()));
+    }
+    resp.json().map_err(|e| e.to_string())
+}
+
+fn http_get_html(client: &Client, url: &str) -> Result<String, String> {
+    let resp = client
+        .get(url)
+        .header(USER_AGENT, BROWSER_UA)
+        .header(ACCEPT, "text/html,application/xhtml+xml")
+        .header(ACCEPT_LANGUAGE, "pt-BR,pt;q=0.9,en;q=0.8")
+        .send()
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "Servidor retornou status HTTP {} para {url}",
+            resp.status()
+        ));
+    }
+    resp.text().map_err(|e| e.to_string())
+}
+
+fn get_visual_cpp_url(client: &Client) -> Result<String, String> {
+    let json = http_get_github_json(
+        client,
+        "https://api.github.com/repos/abbodi1406/vcredist/releases/latest",
+    )?;
     json["assets"]
         .as_array()
         .and_then(|arr| {
@@ -264,12 +327,10 @@ fn get_visual_cpp_url(client: &Client) -> Result<String, String> {
 }
 
 fn get_openal_soft_url(client: &Client) -> Result<(String, String), String> {
-    let resp = client
-        .get("https://api.github.com/repos/kcat/openal-soft/releases/latest")
-        .header(USER_AGENT, "Regirako")
-        .send()
-        .map_err(|e| e.to_string())?;
-    let json: Value = resp.json().map_err(|e| e.to_string())?;
+    let json = http_get_github_json(
+        client,
+        "https://api.github.com/repos/kcat/openal-soft/releases/latest",
+    )?;
     let version = json["tag_name"].as_str().unwrap_or("latest").to_string();
     let assets = json["assets"]
         .as_array()
@@ -318,15 +379,10 @@ fn get_xna_url(client: &Client, send: &dyn Fn(&str, &str, Option<&str>)) -> Resu
         "info",
         None,
     );
-    let html = client
-        .get("https://www.microsoft.com/en-us/download/details.aspx?id=20914")
-        .header(USER_AGENT, BROWSER_UA)
-        .header(ACCEPT, "text/html,application/xhtml+xml")
-        .header(ACCEPT_LANGUAGE, "pt-BR,pt;q=0.9,en;q=0.8")
-        .send()
-        .map_err(|e| e.to_string())?
-        .text()
-        .map_err(|e| e.to_string())?;
+    let html = http_get_html(
+        client,
+        "https://www.microsoft.com/en-us/download/details.aspx?id=20914",
+    )?;
 
     let patterns = [
         Regex::new(r#"(?i)https?://download\.microsoft\.com/[^"'\s]+xnafx40_redist\.msi"#).unwrap(),
@@ -349,15 +405,7 @@ fn get_dotnet_sdk_url(
     send: &dyn Fn(&str, &str, Option<&str>),
 ) -> Result<(String, String), String> {
     send("Consultando a página oficial do .NET 10.0...", "info", None);
-    let html = client
-        .get("https://dotnet.microsoft.com/pt-br/download/dotnet/10.0")
-        .header(USER_AGENT, BROWSER_UA)
-        .header(ACCEPT, "text/html,application/xhtml+xml")
-        .header(ACCEPT_LANGUAGE, "pt-BR,pt;q=0.9,en;q=0.8")
-        .send()
-        .map_err(|e| e.to_string())?
-        .text()
-        .map_err(|e| e.to_string())?;
+    let html = http_get_html(client, "https://dotnet.microsoft.com/pt-br/download/dotnet/10.0")?;
 
     let sdk_rx = Regex::new(r"(?i)sdk-(10\.\d+\.\d+)-windows-x64-installer").unwrap();
     let fallback_rx =
@@ -466,15 +514,7 @@ fn get_java_offline_url(
     send: &dyn Fn(&str, &str, Option<&str>),
 ) -> Result<String, String> {
     send("Consultando a página oficial do Java...", "info", None);
-    let html = client
-        .get("https://www.java.com/pt-br/download/manual.jsp")
-        .header(USER_AGENT, BROWSER_UA)
-        .header(ACCEPT, "text/html,application/xhtml+xml")
-        .header(ACCEPT_LANGUAGE, "pt-BR,pt;q=0.9,en;q=0.8")
-        .send()
-        .map_err(|e| e.to_string())?
-        .text()
-        .map_err(|e| e.to_string())?;
+    let html = http_get_html(client, "https://www.java.com/pt-br/download/manual.jsp")?;
 
     if let Some(url) = parse_java_offline_64_url(&html) {
         send(&format!("Link oficial encontrado: {url}"), "info", None);
@@ -789,20 +829,8 @@ fn install_appx_package<F>(file_path: &Path, est_ms: u64, on_progress: F) -> Res
 where
     F: Fn(u8) + Send + Sync + 'static,
 {
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_flag = Arc::clone(&stop);
-    let timer = std::thread::spawn(move || {
-        let start = Instant::now();
-        while !stop_flag.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_secs(1));
-            if stop_flag.load(Ordering::Relaxed) {
-                break;
-            }
-            let ratio = (start.elapsed().as_millis() as f64 / est_ms.max(1) as f64).min(1.0);
-            on_progress((ratio * 95.0).round().min(95.0) as u8);
-        }
-        on_progress(100);
-    });
+    let cb_arc: Arc<dyn Fn(u8) + Send + Sync> = Arc::new(on_progress);
+    let ticker = ProgressTicker::start(est_ms, Some(cb_arc));
 
     let escaped = file_path.to_string_lossy().replace('\'', "''");
     let ps_cmd = format!(
@@ -814,8 +842,7 @@ where
         600_000,
     );
 
-    stop.store(true, Ordering::Relaxed);
-    let _ = timer.join();
+    ticker.finish(res.code == 0);
 
     if res.code == 0 {
         Ok(())
@@ -827,6 +854,18 @@ where
         };
         Err(decode_console_bytes(err.as_bytes()))
     }
+}
+
+fn cleanup_temp_artifacts(temp_base: &Path) {
+    for ext in ["exe", "msi", "zip"] {
+        let _ = fs::remove_file(temp_base.with_extension(ext));
+    }
+    let _ = fs::remove_dir_all(temp_base);
+    let _ = fs::remove_dir_all(format!("{}_extract", temp_base.display()));
+    let _ = fs::remove_dir_all(format!(
+        "{}_extract",
+        temp_base.with_extension("exe").display()
+    ));
 }
 
 pub fn install_package<F, P>(pkg: &str, send: F, send_pct: P) -> Value
@@ -1115,14 +1154,14 @@ where
                 if syswow64.exists() {
                     for dll32_name in ["OpenAL32.dll", "soft_oal.dll", "wrap_oal.dll"] {
                         if let Some(src32) = find_dll(dll32_name, Some("win32")) {
-                            if is_real_pe_executable(&src32) {
-                                if fs::copy(&src32, syswow64.join(dll32_name)).is_ok() {
-                                    send(
-                                        &format!("{dll32_name} (x86) instalada em SysWOW64."),
-                                        "success",
-                                        None,
-                                    );
-                                }
+                            if is_real_pe_executable(&src32)
+                                && fs::copy(&src32, syswow64.join(dll32_name)).is_ok()
+                            {
+                                send(
+                                    &format!("{dll32_name} (x86) instalada em SysWOW64."),
+                                    "success",
+                                    None,
+                                );
                             }
                         }
                     }
@@ -1262,17 +1301,20 @@ where
                                 .chars()
                                 .take(300)
                                 .collect();
-                            send(&format!("{app_name}: {friendly}"), "error", None);
-                            send(&format!("Detalhes técnicos: {short_err}"), "error", None);
-                            Ok(())
+                            if !short_err.is_empty() {
+                                send(&format!("Detalhes técnicos: {short_err}"), "error", None);
+                            }
+                            Err(format!("{app_name}: {friendly}"))
                         }
                     }
                 } else {
-                    Ok(())
+                    Err(format!("Pacote desconhecido: {pkg}"))
                 }
             }
         }
     })();
+
+    cleanup_temp_artifacts(&temp_base);
 
     match outcome {
         Ok(()) => json!({ "ok": true }),

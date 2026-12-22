@@ -125,7 +125,7 @@ pub fn handle_ipc_message(raw_body: &str, proxy: EventLoopProxy<AppEvent>) {
             let url = payload.as_str().unwrap_or("");
             match system::open_external(url) {
                 Ok(()) => send_reply(&proxy, id, json!({ "ok": true })),
-                Err(e) => send_error(&proxy, id, &e),
+                Err(e) => send_reply(&proxy, id, json!({ "ok": false, "error": e })),
             }
             return;
         }

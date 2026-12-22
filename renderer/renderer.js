@@ -380,13 +380,19 @@ document.getElementById('powerplan-btn')?.addEventListener('click', async () => 
   appendLog('maintenance-log', `\n> ${targetMode === 'high' ? t('powerPlanApplyingHigh') : t('powerPlanApplyingBalanced')}`, 'info');
   scrollLogToBottom('maintenance-log');
   startSpinner('maintenance-log');
-  const res = await window.api.setPowerPlan(targetMode);
-  stopSpinner('maintenance-log');
-  btn.disabled = false;
-  setGlobalInstallLock(false);
-  if (res.ok) {
-    powerPlanMode = targetMode;
-    refreshOptimizeButtons();
+  try {
+    const res = await window.api.setPowerPlan(targetMode);
+    if (res?.ok) {
+      powerPlanMode = targetMode;
+      refreshOptimizeButtons();
+    }
+  } catch (err) {
+    appendLog('maintenance-log', `> Erro: ${err?.message || err}`, 'error');
+    scrollLogToBottom('maintenance-log');
+  } finally {
+    stopSpinner('maintenance-log');
+    btn.disabled = false;
+    setGlobalInstallLock(false);
   }
 });
 
@@ -399,13 +405,19 @@ document.getElementById('visualfx-btn')?.addEventListener('click', async () => {
   appendLog('maintenance-log', `\n> ${targetMode === 'performance' ? t('visualFxApplyingPerf') : t('visualFxApplyingDefault')}`, 'info');
   scrollLogToBottom('maintenance-log');
   startSpinner('maintenance-log');
-  const res = await window.api.setVisualEffects(targetMode);
-  stopSpinner('maintenance-log');
-  btn.disabled = false;
-  setGlobalInstallLock(false);
-  if (res.ok) {
-    visualFxMode = targetMode;
-    refreshOptimizeButtons();
+  try {
+    const res = await window.api.setVisualEffects(targetMode);
+    if (res?.ok) {
+      visualFxMode = targetMode;
+      refreshOptimizeButtons();
+    }
+  } catch (err) {
+    appendLog('maintenance-log', `> Erro: ${err?.message || err}`, 'error');
+    scrollLogToBottom('maintenance-log');
+  } finally {
+    stopSpinner('maintenance-log');
+    btn.disabled = false;
+    setGlobalInstallLock(false);
   }
 });
 
@@ -419,11 +431,17 @@ document.getElementById('cleantemp-btn')?.addEventListener('click', async () => 
   appendLog('maintenance-log', `\n> ${t('cleanTempStarting')}`, 'info');
   scrollLogToBottom('maintenance-log');
   startSpinner('maintenance-log');
-  await window.api.cleanTempFiles();
-  stopSpinner('maintenance-log');
-  btn.disabled = false;
-  btn.textContent = original;
-  setGlobalInstallLock(false);
+  try {
+    await window.api.cleanTempFiles();
+  } catch (err) {
+    appendLog('maintenance-log', `> Erro: ${err?.message || err}`, 'error');
+    scrollLogToBottom('maintenance-log');
+  } finally {
+    stopSpinner('maintenance-log');
+    btn.disabled = false;
+    btn.textContent = original;
+    setGlobalInstallLock(false);
+  }
 });
 
 function showCopyFeedback(codeEl) {

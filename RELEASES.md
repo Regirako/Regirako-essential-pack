@@ -1,3 +1,13 @@
+# v1.0.1 - Correções de estabilidade, auto-update e instaladores
+
+## Novidades desta versão
+
+- **Correção na detecção de assets do auto-updater no GitHub**: suporte aos nomes escapados com pontos pelo GitHub Releases (`Regirako.-.Essential.Pack.exe`) via leitura de `label` e remoção de prefixo estendido `\\?\` no script PowerShell de substituição automática.
+- **Instaladores e downloads mais confiáveis**: verificação explícita de status HTTP de sucesso antes de processar respostas da API do GitHub e das páginas oficiais (Microsoft, Java, .NET, XNA, OpenAL Soft e Visual C++ AIO), evitando falhas silenciosas ou tentativa de download em páginas HTML de erro.
+- **Status real para aplicativos Microsoft Store**: falhas no `Add-AppxPackage` agora retornam erro real à interface em vez de reportar conclusão bem-sucedida incorretamente.
+- **Progresso sem atraso artificial e limpeza automática**: encerramento imediato da contagem de progresso ao concluir o instalador (com emissão de `100%` apenas em sucesso) e remoção automática dos arquivos temporários baixados/extraídos em `%TEMP%`.
+- **Limpeza recursiva e proteção da interface**: `clean_temp_files` agora limpa subpastas aninhadas recursivamente ignorando links simbólicos; handlers dos botões da aba Otimização protegidos com `try/finally` para evitar bloqueio definitivo da UI em caso de erro; escape de `\u2028`/`\u2029` no IPC para WebView2 e padronização de resposta de erro em `open-external`.
+
 # v1.0.0 — Regirako: Essential Pack (Migração Completa para Rust)
 
 ## Novidades desta versão

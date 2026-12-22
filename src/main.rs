@@ -28,7 +28,8 @@ fn load_window_icon() -> Option<Icon> {
         png::ColorType::Rgba => Icon::from_rgba(data.to_vec(), info.width, info.height).ok(),
         png::ColorType::Rgb => {
             let mut rgba = Vec::with_capacity((info.width * info.height * 4) as usize);
-            for chunk in data.chunks_exact(3) {
+            let (chunks, _) = data.as_chunks::<3>();
+            for chunk in chunks {
                 rgba.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
             }
             Icon::from_rgba(rgba, info.width, info.height).ok()
@@ -98,14 +99,20 @@ fn main() {
                 ok,
                 payload_json,
             }) => {
-                let js = format!("window.__rustReply({id}, {ok}, {payload_json});");
+                let safe_json = payload_json
+                    .replace('\u{2028}', r"\u2028")
+                    .replace('\u{2029}', r"\u2029");
+                let js = format!("window.__rustReply({id}, {ok}, {safe_json});");
                 let _ = webview.evaluate_script(&js);
             }
             Event::UserEvent(AppEvent::EmitEvent {
                 channel,
                 payload_json,
             }) => {
-                let js = format!("window.__rustEmit({channel:?}, {payload_json});");
+                let safe_json = payload_json
+                    .replace('\u{2028}', r"\u2028")
+                    .replace('\u{2029}', r"\u2029");
+                let js = format!("window.__rustEmit({channel:?}, {safe_json});");
                 let _ = webview.evaluate_script(&js);
             }
             Event::UserEvent(AppEvent::ExitApp) => {

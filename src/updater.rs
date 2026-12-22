@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::fs;
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -44,13 +44,14 @@ fn parse_loose_semver(raw: &str) -> Option<Version> {
 }
 
 fn pick_portable_exe_asset(assets: &[Value]) -> Option<(String, String)> {
-    let exe_assets: Vec<(&str, &str)> = assets
+    let exe_assets: Vec<(&str, &str, Option<&str>)> = assets
         .iter()
         .filter_map(|a| {
             let name = a["name"].as_str()?;
             let url = a["browser_download_url"].as_str()?;
+            let label = a["label"].as_str();
             if name.to_lowercase().ends_with(".exe") {
-                Some((url, name))
+                Some((url, name, label))
             } else {
                 None
             }
@@ -61,16 +62,24 @@ fn pick_portable_exe_asset(assets: &[Value]) -> Option<(String, String)> {
         return None;
     }
 
-    let picked = exe_assets
+    let (url, name, label) = exe_assets
         .iter()
-        .find(|(_, name)| {
-            let lower = name.to_lowercase();
-            !lower.contains("setup") && !lower.contains("installer")
+        .find(|(_, name, label)| {
+            let check = label.unwrap_or(name).to_lowercase();
+            !check.contains("setup") && !check.contains("installer")
         })
         .copied()
         .unwrap_or(exe_assets[0]);
 
-    Some((picked.0.to_string(), picked.1.to_string()))
+    // GitHub Releases replaces spaces in asset `name` with dots (e.g. `Regirako.-.Essential.Pack.exe`),
+    // while `label` preserves the original spaced filename (`Regirako - Essential Pack.exe`).
+    let preferred_name = match label {
+        Some(lbl) if lbl.to_lowercase().ends_with(".exe") => lbl.to_string(),
+        _ if name.contains(".-.") => DEFAULT_PORTABLE_EXE_NAME.to_string(),
+        _ => name.to_string(),
+    };
+
+    Some((url.to_string(), preferred_name))
 }
 
 pub fn check_update() -> UpdateInfo {
@@ -186,10 +195,19 @@ fn encode_ps_utf16_command(script: &str) -> String {
     encode_base64(&bytes)
 }
 
+fn strip_unc_prefix(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(stripped) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(stripped)
+    } else {
+        p.to_path_buf()
+    }
+}
+
 fn build_self_update_ps_script(pid: u32, old_exe: &Path, staged_exe: &Path, dest_exe: &Path) -> String {
-    let old_q = ps_single_quote(&old_exe.to_string_lossy());
-    let staged_q = ps_single_quote(&staged_exe.to_string_lossy());
-    let dest_q = ps_single_quote(&dest_exe.to_string_lossy());
+    let old_q = ps_single_quote(&strip_unc_prefix(old_exe).to_string_lossy());
+    let staged_q = ps_single_quote(&strip_unc_prefix(staged_exe).to_string_lossy());
+    let dest_q = ps_single_quote(&strip_unc_prefix(dest_exe).to_string_lossy());
 
     format!(
         r#"$ErrorActionPreference = 'SilentlyContinue'
@@ -322,12 +340,19 @@ mod tests {
     #[test]
     fn picks_portable_exe_over_setup_asset() {
         let assets = vec![
-            json!({ "name": "Regirako - Essential Pack Setup.exe", "browser_download_url": "https://example.com/setup.exe" }),
-            json!({ "name": "Regirako - Essential Pack.exe", "browser_download_url": "https://example.com/portable.exe" }),
+            json!({ "name": "Regirako.-.Essential.Pack.Setup.exe", "label": "Regirako - Essential Pack Setup.exe", "browser_download_url": "https://example.com/setup.exe" }),
+            json!({ "name": "Regirako.-.Essential.Pack.exe", "label": "Regirako - Essential Pack.exe", "browser_download_url": "https://example.com/portable.exe" }),
         ];
         let picked = pick_portable_exe_asset(&assets).unwrap();
         assert_eq!(picked.0, "https://example.com/portable.exe");
         assert_eq!(picked.1, "Regirako - Essential Pack.exe");
+
+        // Fallback when `label` is absent on GitHub dot-escaped `name`
+        let dot_only = vec![
+            json!({ "name": "Regirako.-.Essential.Pack.exe", "browser_download_url": "https://example.com/portable.exe" }),
+        ];
+        let picked2 = pick_portable_exe_asset(&dot_only).unwrap();
+        assert_eq!(picked2.1, "Regirako - Essential Pack.exe");
     }
 
     #[test]
