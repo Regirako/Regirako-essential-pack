@@ -246,7 +246,7 @@ pub fn notify(body: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct GpuEntry {
     name: String,
@@ -255,6 +255,47 @@ struct GpuEntry {
     driver_date: String,
     vram: u64,
     pnp: String,
+}
+
+fn is_virtual_display_adapter(g: &GpuEntry) -> bool {
+    let hay = format!("{} {} {}", g.name, g.vendor, g.pnp).to_lowercase();
+    let virtual_markers = [
+        "parsec",
+        "virtual display",
+        "virtual desktop",
+        "spacedesk",
+        "sunshine",
+        "iddcx",
+        "indirect display",
+        "rdp",
+        "citrix",
+        "luminon",
+        "amyuni",
+        "microsoft basic display",
+        "microsoft remote display",
+        "tightvnc",
+        "mirage driver",
+        "splashtop",
+    ];
+    if virtual_markers.iter().any(|m| hay.contains(m)) {
+        return true;
+    }
+
+    let pnp_upper = g.pnp.trim().to_ascii_uppercase();
+    !pnp_upper.is_empty() && (pnp_upper.starts_with(r"ROOT\") || pnp_upper.starts_with(r"SWD\"))
+}
+
+fn filter_physical_gpus(gpus: Vec<GpuEntry>) -> Vec<GpuEntry> {
+    let physical: Vec<GpuEntry> = gpus
+        .iter()
+        .filter(|g| !is_virtual_display_adapter(g))
+        .cloned()
+        .collect();
+    if physical.is_empty() {
+        gpus
+    } else {
+        physical
+    }
 }
 
 pub fn detect_gpu() -> Value {
@@ -305,6 +346,8 @@ pub fn detect_gpu() -> Value {
             }
         }
     }
+
+    gpus = filter_physical_gpus(gpus);
 
     let mut vendors: Vec<String> = Vec::new();
     let mut push_vendor = |v: &str| {
@@ -806,5 +849,30 @@ mod tests {
         assert!(gpu["vendors"].is_array());
         let vfx = get_visual_effects();
         assert!(vfx["mode"].is_string());
+    }
+
+    #[test]
+    fn filters_virtual_display_adapters_when_physical_gpu_exists() {
+        let gpus = vec![
+            GpuEntry {
+                name: "Parsec Virtual Display Adapter".to_string(),
+                vendor: "Parsec Cloud, Inc.".to_string(),
+                driver: "0.45.0.0".to_string(),
+                driver_date: String::new(),
+                vram: 0,
+                pnp: r"ROOT\DISPLAY\0000".to_string(),
+            },
+            GpuEntry {
+                name: "NVIDIA GeForce RTX 3060".to_string(),
+                vendor: "NVIDIA".to_string(),
+                driver: "32.0.16.2147".to_string(),
+                driver_date: String::new(),
+                vram: 0,
+                pnp: r"PCI\VEN_10DE&DEV_2504".to_string(),
+            },
+        ];
+        let filtered = filter_physical_gpus(gpus);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].name, "NVIDIA GeForce RTX 3060");
     }
 }

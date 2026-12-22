@@ -1,3 +1,12 @@
+# v1.0.2 - Correção da Microsoft Store, filtro de GPU virtual e ícones refinados
+
+## Novidades desta versão
+
+- **Correção crítica nos downloads da Microsoft Store**: decodificação de entidades HTML (`&amp;` -> `&`) nas URLs do catálogo da Store, resolvendo falhas `HTTP 403 Forbidden` em todos os 7 aplicativos Xbox / Gaming Services.
+- **Versão mais recente e dependências automáticas na Store**: `pick_best_package` agora escolhe a versão mais nova do bundle (evitando selecionar versões antigas de Game Bar, Game Bar Plugin e Xbox TCUI) e, quando o Windows reportar dependências ausentes (`0x80073CF3`), baixa e injeta automaticamente os pacotes `x64` necessários via `-DependencyPath`.
+- **Detecção limpa de placa de vídeo**: filtro para ocultar adaptadores de vídeo virtuais (como `Parsec Virtual Display Adapter`, `ROOT\DISPLAY`, `spacedesk` e `Microsoft Basic Display`) quando há uma GPU física detectada, mantendo apenas a placa real do usuário e a versão do driver.
+- **Ícones mais profissionais**: substituição dos ícones de contorno genéricos da página inicial e das bolinhas da barra lateral por ícones duotone sob medida com acabamento neutro sem excesso de brilho neon.
+
 # v1.0.1 - Correções de estabilidade, auto-update e instaladores
 
 ## Novidades desta versão

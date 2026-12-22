@@ -701,20 +701,7 @@ fn fetch_store_links(
         html = res.stdout;
     }
 
-    let rx = Regex::new(r#"(?i)<a href="([^"]+)"[^>]*>([^<]+)</a>"#).unwrap();
-    let bundle_rx = Regex::new(r"(?i)\.(msixbundle|appxbundle)$").unwrap();
-    let mut links = Vec::new();
-    for cap in rx.captures_iter(&html) {
-        let url = cap.get(1).map(|m| m.as_str()).unwrap_or("").to_string();
-        let filename = cap
-            .get(2)
-            .map(|m| m.as_str().trim())
-            .unwrap_or("")
-            .to_string();
-        if bundle_rx.is_match(&filename) {
-            links.push((url, filename));
-        }
-    }
+    let links = parse_store_html_links(&html);
 
     if links.is_empty() {
         return Err("Nenhum pacote encontrado no catálogo da Store.".to_string());
@@ -728,6 +715,43 @@ fn fetch_store_links(
     Ok(links)
 }
 
+fn parse_store_html_links(html: &str) -> Vec<(String, String)> {
+    let rx = Regex::new(r#"(?i)<a href="([^"]+)"[^>]*>([^<]+)</a>"#).unwrap();
+    let pkg_rx = Regex::new(r"(?i)\.(msixbundle|appxbundle|msix|appx)$").unwrap();
+    let mut links = Vec::new();
+    for cap in rx.captures_iter(html) {
+        let url = cap
+            .get(1)
+            .map(|m| m.as_str().replace("&amp;", "&"))
+            .unwrap_or_default();
+        let filename = cap
+            .get(2)
+            .map(|m| m.as_str().trim())
+            .unwrap_or("")
+            .to_string();
+        if !url.is_empty() && pkg_rx.is_match(&filename) {
+            links.push((url, filename));
+        }
+    }
+    links
+}
+
+fn store_pkg_version_key(filename: &str) -> (u32, u32, u32, u32, u32) {
+    let ver_rx = Regex::new(r"_(\d+)\.(\d+)\.(\d+)\.(\d+)_").unwrap();
+    if let Some(cap) = ver_rx.captures(filename) {
+        let p = |i: usize| {
+            cap.get(i)
+                .and_then(|m| m.as_str().parse::<u32>().ok())
+                .unwrap_or(0)
+        };
+        let a = p(1);
+        let eff_a = if (2015..=2019).contains(&a) { 0 } else { a };
+        (eff_a, a, p(2), p(3), p(4))
+    } else {
+        (0, 0, 0, 0, 0)
+    }
+}
+
 fn pick_best_package(
     links: &[(String, String)],
     send: &dyn Fn(&str, &str, Option<&str>),
@@ -738,20 +762,30 @@ fn pick_best_package(
         let l = f.to_lowercase();
         l.contains("x64") || l.contains("neutral")
     };
+    let pick_highest = |pool: Vec<&(String, String)>| -> Option<(String, String)> {
+        let x64_or_neutral: Vec<&(String, String)> = pool
+            .iter()
+            .copied()
+            .filter(|(_, f)| is_x64_neutral(f))
+            .collect();
+        let candidates = if !x64_or_neutral.is_empty() {
+            x64_or_neutral
+        } else {
+            pool
+        };
+        candidates
+            .into_iter()
+            .max_by_key(|(_, f)| store_pkg_version_key(f))
+            .cloned()
+    };
 
     let msix: Vec<&(String, String)> = links.iter().filter(|(_, f)| is_msix(f)).collect();
     let appx: Vec<&(String, String)> = links.iter().filter(|(_, f)| is_appx(f)).collect();
 
     let chosen = if !msix.is_empty() {
-        msix.iter()
-            .find(|(_, f)| is_x64_neutral(f))
-            .copied()
-            .or_else(|| msix.first().copied())
+        pick_highest(msix)
     } else if !appx.is_empty() {
-        appx.iter()
-            .find(|(_, f)| is_x64_neutral(f))
-            .copied()
-            .or_else(|| appx.first().copied())
+        pick_highest(appx)
     } else {
         None
     };
@@ -760,7 +794,40 @@ fn pick_best_package(
         return Err("Nenhum pacote .msixbundle ou .appxbundle encontrado.".to_string());
     };
     send(&format!("Pacote principal selecionado: {}", c.1), "info", None);
-    Ok(c.clone())
+    Ok(c)
+}
+
+fn pick_store_dependencies(links: &[(String, String)], main_name: &str) -> Vec<(String, String)> {
+    use std::collections::HashMap;
+    let dep_ext_rx = Regex::new(r"(?i)\.(msix|appx)$").unwrap();
+    let ver_split_rx = Regex::new(r"_\d+\.\d+\.\d+\.\d+_").unwrap();
+
+    let mut best_by_family: HashMap<String, (String, String)> = HashMap::new();
+    for (url, filename) in links {
+        if filename.eq_ignore_ascii_case(main_name) || !dep_ext_rx.is_match(filename) {
+            continue;
+        }
+        let lower = filename.to_lowercase();
+        if !lower.contains("_x64_") && !lower.contains("_neutral_") {
+            continue;
+        }
+        let family = ver_split_rx
+            .split(&lower)
+            .next()
+            .unwrap_or(&lower)
+            .to_string();
+        let candidate = (url.clone(), filename.clone());
+        match best_by_family.get(&family) {
+            Some((_, prev_name))
+                if store_pkg_version_key(prev_name) >= store_pkg_version_key(filename) => {}
+            _ => {
+                best_by_family.insert(family, candidate);
+            }
+        }
+    }
+    let mut out: Vec<(String, String)> = best_by_family.into_values().collect();
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    out
 }
 
 fn clean_ps_output(text: &str) -> String {
@@ -825,7 +892,12 @@ fn classify_appx_error(raw: &str) -> (&'static str, &'static str) {
     ("unknown", "O Windows não conseguiu instalar este pacote.")
 }
 
-fn install_appx_package<F>(file_path: &Path, est_ms: u64, on_progress: F) -> Result<(), String>
+fn install_appx_package<F>(
+    file_path: &Path,
+    dep_paths: &[PathBuf],
+    est_ms: u64,
+    on_progress: F,
+) -> Result<(), String>
 where
     F: Fn(u8) + Send + Sync + 'static,
 {
@@ -833,8 +905,18 @@ where
     let ticker = ProgressTicker::start(est_ms, Some(cb_arc));
 
     let escaped = file_path.to_string_lossy().replace('\'', "''");
+    let dep_clause = if dep_paths.is_empty() {
+        String::new()
+    } else {
+        let list = dep_paths
+            .iter()
+            .map(|p| format!("'{}'", p.to_string_lossy().replace('\'', "''")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(" -DependencyPath @({list})")
+    };
     let ps_cmd = format!(
-        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; Add-AppxPackage -Path '{escaped}' -ForceApplicationShutdown -ErrorAction Stop"
+        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; Add-AppxPackage -Path '{escaped}'{dep_clause} -ForceApplicationShutdown -ErrorAction Stop"
     );
     let res = run_command_hidden(
         "powershell.exe",
@@ -1281,7 +1363,52 @@ where
                     })?;
 
                     send("Download concluído. Instalando pacote...", "info", None);
-                    match install_appx_package(&main_path, estimate_ms("store"), send_pct.clone()) {
+                    let first_try =
+                        install_appx_package(&main_path, &[], estimate_ms("store"), send_pct.clone());
+                    let final_res = match first_try {
+                        Ok(()) => Ok(()),
+                        Err(ref raw_err) if classify_appx_error(raw_err).0 == "missing-deps" => {
+                            let deps = pick_store_dependencies(&links, &main_name);
+                            if deps.is_empty() {
+                                first_try
+                            } else {
+                                send(
+                                    &format!(
+                                        "Dependências ausentes detectadas. Baixando {} pacote(s) de suporte...",
+                                        deps.len()
+                                    ),
+                                    "info",
+                                    None,
+                                );
+                                let deps_dir = temp_base.join("deps");
+                                let _ = fs::create_dir_all(&deps_dir);
+                                let mut dep_paths = Vec::with_capacity(deps.len());
+                                for (dep_url, dep_name) in deps {
+                                    let dpath = deps_dir.join(&dep_name);
+                                    let dpid = format!("store-dep-{}-{}", product_id, now_millis());
+                                    send(&format!("Baixando {dep_name}... 0%"), "progress", Some(&dpid));
+                                    download_file(&client, &dep_url, &dpath, |p| {
+                                        send(&format!("Baixando {dep_name}... {p}%"), "progress", Some(&dpid));
+                                    })?;
+                                    dep_paths.push(dpath);
+                                }
+                                send(
+                                    "Reinstalando pacote principal com dependências...",
+                                    "info",
+                                    None,
+                                );
+                                install_appx_package(
+                                    &main_path,
+                                    &dep_paths,
+                                    estimate_ms("store"),
+                                    send_pct.clone(),
+                                )
+                            }
+                        }
+                        Err(_) => first_try,
+                    };
+
+                    match final_res {
                         Ok(()) => {
                             send(&format!("{app_name} instalado com sucesso."), "success", None);
                             Ok(())
@@ -1346,5 +1473,56 @@ mod tests {
             parse_java_offline_64_url(html).as_deref(),
             Some("https://javadl.oracle.com/webapps/download/AutoDL?BundleId=254205")
         );
+    }
+
+    #[test]
+    fn unescapes_store_links_and_picks_latest_bundle_with_x64_deps() {
+        let html = r#"
+            <a href="http://tlu.dl.delivery.mp.microsoft.com/file?P1=1&amp;P2=404&amp;P4=abc">Microsoft.XboxGamingOverlay_1.16.1012.0_neutral_~_8wekyb3d8bbwe.appxbundle</a>
+            <a href="http://tlu.dl.delivery.mp.microsoft.com/file?P1=2&amp;P2=404&amp;P4=def">Microsoft.XboxGamingOverlay_7.326.11042.0_neutral_~_8wekyb3d8bbwe.appxbundle</a>
+            <a href="http://tlu.dl.delivery.mp.microsoft.com/file?P1=3&amp;P2=404">Microsoft.VCLibs.140.00_14.0.33519.0_arm64__8wekyb3d8bbwe.appx</a>
+            <a href="http://tlu.dl.delivery.mp.microsoft.com/file?P1=4&amp;P2=404">Microsoft.VCLibs.140.00_14.0.33519.0_x64__8wekyb3d8bbwe.appx</a>
+            <a href="http://tlu.dl.delivery.mp.microsoft.com/file?P1=5&amp;P2=404">Microsoft.VCLibs.140.00_14.0.30704.0_x64__8wekyb3d8bbwe.appx</a>
+            <a href="http://tlu.dl.delivery.mp.microsoft.com/file?P1=6&amp;P2=404">Microsoft.UI.Xaml.2.8_8.2501.31001.0_x64__8wekyb3d8bbwe.appx</a>
+            <a href="http://tlu.dl.delivery.mp.microsoft.com/file?P1=7">ignored.BlockMap</a>
+        "#;
+        let links = parse_store_html_links(html);
+        assert!(links.iter().all(|(u, _)| !u.contains("&amp;")));
+        assert_eq!(links.len(), 6);
+
+        let log = |_: &str, _: &str, _: Option<&str>| {};
+        let (best_url, best_name) = pick_best_package(&links, &log).unwrap();
+        assert_eq!(
+            best_name,
+            "Microsoft.XboxGamingOverlay_7.326.11042.0_neutral_~_8wekyb3d8bbwe.appxbundle"
+        );
+        assert!(best_url.contains("P1=2&P2=404&P4=def"));
+
+        let deps = pick_store_dependencies(&links, &best_name);
+        let dep_names: Vec<&str> = deps.iter().map(|(_, f)| f.as_str()).collect();
+        assert_eq!(
+            dep_names,
+            vec![
+                "Microsoft.UI.Xaml.2.8_8.2501.31001.0_x64__8wekyb3d8bbwe.appx",
+                "Microsoft.VCLibs.140.00_14.0.33519.0_x64__8wekyb3d8bbwe.appx",
+            ]
+        );
+
+        let id_links = vec![
+            (
+                "http://a".to_string(),
+                "Microsoft.XboxIdentityProvider_12.130.16001.0_neutral_~_8wekyb3d8bbwe.appxbundle"
+                    .to_string(),
+            ),
+            (
+                "http://b".to_string(),
+                "Microsoft.XboxIdentityProvider_2017.523.613.1000_neutral_~_8wekyb3d8bbwe.appxbundle"
+                    .to_string(),
+            ),
+        ];
+        assert!(pick_best_package(&id_links, &log)
+            .unwrap()
+            .1
+            .contains("_12.130.16001.0_"));
     }
 }
