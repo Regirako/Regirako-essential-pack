@@ -1,14 +1,20 @@
 const navItems = document.querySelectorAll('.nav-item');
 const tabs = document.querySelectorAll('.tab');
-const pageTitle = document.getElementById('page-title');
 
 let currentLang = 'pt';
-let isAdmin = false;
 let isInstalling = false;
+let isUpdating = false;
 let powerPlanMode = 'balanced';
 let visualFxMode = 'default';
 let guideStep = 1;
 const GUIDE_TOTAL_STEPS = 4;
+
+let currentAppVersion = '';
+let latestUpdateInfo = null;
+let updateStageState = null; // null | { stage: 'downloading'|'applying'|'error', pct?: number, error?: string }
+
+const packageStatuses = {}; // pkg -> 'install' | 'update' | 'installed'
+const activePkgUiState = {}; // pkg -> 'idle' | 'downloading' | 'installing' | 'done'
 
 function t(key, vars = {}) {
   let str =
@@ -75,11 +81,92 @@ function refreshAllLogsLanguage() {
   });
 }
 
+function labelForPkgState(state) {
+  if (state === 'installed') return t('pkgStatusInstalled');
+  if (state === 'update') return t('pkgStatusUpdate');
+  return t('install');
+}
+
+function syncInstallButton(btn, pkg) {
+  const uiState = activePkgUiState[pkg] || 'idle';
+  const row = btn.closest('.action-card');
+  const progressBar = row?.querySelector('.progress-bar');
+  const progressFill = row?.querySelector('.progress-fill');
+
+  if (uiState === 'downloading' || uiState === 'installing') {
+    btn.dataset.state = uiState;
+    btn.textContent = t('installing');
+    btn.disabled = true;
+    if (progressBar) progressBar.classList.remove('hidden');
+  } else {
+    const pkgState = packageStatuses[pkg] || 'install';
+    btn.dataset.state = pkgState;
+    btn.textContent = labelForPkgState(pkgState);
+    btn.disabled = isInstalling;
+    if (progressBar) progressBar.classList.add('hidden');
+    if (progressFill && uiState === 'idle') progressFill.style.width = '0%';
+  }
+}
+
+function refreshAllPackageButtons() {
+  document.querySelectorAll('[data-install]').forEach((btn) => {
+    const pkg = btn.dataset.install;
+    if (pkg) syncInstallButton(btn, pkg);
+  });
+}
+
+function refreshUpdateStatusText() {
+  const info = document.getElementById('update-info');
+  const btn = document.getElementById('update-btn');
+  if (!info || !btn) return;
+
+  if (updateStageState) {
+    info.classList.add('has-update');
+    info.classList.remove('blink');
+    if (updateStageState.stage === 'applying') {
+      info.textContent = t('updateApplying');
+    } else if (updateStageState.stage === 'error') {
+      info.textContent = updateStageState.error || t('updateError');
+    } else {
+      info.textContent = t('updateDownloading', { pct: updateStageState.pct ?? 0 });
+    }
+    return;
+  }
+
+  if (latestUpdateInfo && latestUpdateInfo.hasUpdate) {
+    btn.classList.remove('hidden');
+    info.textContent = t('updateAvailable', { v: latestUpdateInfo.latest });
+    info.classList.add('has-update', 'blink');
+  } else {
+    btn.classList.add('hidden');
+    info.classList.remove('has-update', 'blink');
+    info.textContent = currentAppVersion
+      ? t('appUpToDate', { v: `v${currentAppVersion}` })
+      : '';
+  }
+}
+
+let lastGpuData = null;
+
+function refreshGpuDisplays() {
+  const homeGpu = document.getElementById('home-gpu-name');
+  const drvGpu = document.getElementById('gpu-name');
+  if (!lastGpuData) return;
+
+  const text = lastGpuData.vendors && lastGpuData.vendors.length
+    ? (lastGpuData.raw || t('detectedGpu'))
+    : t('noGpuDetected');
+
+  if (homeGpu) homeGpu.textContent = text;
+  if (drvGpu) drvGpu.textContent = text;
+}
+
 function applyLang(lang) {
   currentLang = lang;
   document.querySelectorAll('.lang-btn').forEach((b) => b.classList.toggle('active', b.dataset.lang === lang));
 
   document.querySelectorAll('[data-i18n]').forEach((el) => {
+    if (el.dataset.task && el.disabled) return;
     el.textContent = t(el.dataset.i18n);
   });
 
@@ -87,12 +174,13 @@ function applyLang(lang) {
     el.placeholder = t(el.dataset.i18nPh);
   });
 
-  updatePageTitle();
   sortAllLists();
   refreshLogPlaceholders();
   refreshAllLogsLanguage();
-  refreshAdminBadge();
+  refreshAllPackageButtons();
   refreshOptimizeButtons();
+  refreshUpdateStatusText();
+  refreshGpuDisplays();
 
   const modal = document.getElementById('tutorial-modal');
   if (modal && !modal.classList.contains('hidden')) {
@@ -106,24 +194,23 @@ function applyLang(lang) {
   }
 }
 
-function updatePageTitle() {
-  const active = document.querySelector('.nav-item.active');
-  if (!active) return;
-  pageTitle.textContent = t(active.dataset.tab);
-}
-
 function switchTab(name) {
+  if (!name) return;
+  document.body.classList.toggle('on-home', name === 'home');
   navItems.forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
-  tabs.forEach((t2) => t2.classList.toggle('active', t2.id === `tab-${name}`));
-  updatePageTitle();
+  tabs.forEach((tabEl) => {
+    const isTarget = tabEl.id === `tab-${name}`;
+    tabEl.classList.toggle('active', isTarget);
+    if (isTarget) tabEl.scrollTop = 0;
+  });
 }
 
 navItems.forEach((btn) => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
 
-document.querySelectorAll('.card[data-goto]').forEach((c) => {
-  c.addEventListener('click', () => switchTab(c.dataset.goto));
+document.querySelectorAll('[data-goto]').forEach((el) => {
+  el.addEventListener('click', () => switchTab(el.dataset.goto));
 });
 
 document.querySelectorAll('.lang-btn').forEach((b) => {
@@ -260,77 +347,43 @@ function stopSpinner(containerId) {
   delete spinnerElements[containerId];
 }
 
-function refreshAdminBadge() {
-  const badge = document.getElementById('admin-badge');
-  if (!badge) return;
-  if (isAdmin) {
-    badge.textContent = t('adminOk');
-    badge.classList.add('ok');
-    badge.classList.remove('bad');
-  } else {
-    badge.textContent = t('adminBad');
-    badge.classList.add('bad');
-    badge.classList.remove('ok');
-  }
-}
-
-function getCardByInstall(pkg) {
-  return document.querySelector(`[data-install="${pkg}"]`)?.closest('.action-card');
+function getButtonsByInstall(pkg) {
+  return Array.from(document.querySelectorAll(`[data-install="${pkg}"]`));
 }
 
 function setCardState(pkg, state) {
-  const card = getCardByInstall(pkg);
-  if (!card) return;
-  const installBtn = card.querySelector('[data-install]');
-  const progressBar = card.querySelector('.progress-bar');
-  const progressFill = card.querySelector('.progress-fill');
-
-  if (state === 'idle') {
-    if (installBtn) installBtn.disabled = isInstalling;
-    if (progressBar) progressBar.classList.add('hidden');
-    if (progressFill) progressFill.style.width = '0%';
-  } else if (state === 'downloading') {
-    if (installBtn) installBtn.disabled = true;
-    if (progressBar) progressBar.classList.remove('hidden');
-  } else if (state === 'installing') {
-    if (installBtn) installBtn.disabled = true;
-    if (progressBar) progressBar.classList.remove('hidden');
-  } else if (state === 'done') {
-    if (installBtn) installBtn.disabled = isInstalling;
-    if (progressBar) progressBar.classList.add('hidden');
-  } else if (state === 'error') {
-    setCardState(pkg, 'idle');
+  if (state === 'done') {
+    packageStatuses[pkg] = 'installed';
+    activePkgUiState[pkg] = 'idle';
+  } else if (state === 'error' || state === 'idle') {
+    activePkgUiState[pkg] = 'idle';
+  } else {
+    activePkgUiState[pkg] = state;
   }
+
+  getButtonsByInstall(pkg).forEach((btn) => syncInstallButton(btn, pkg));
 }
 
 function setGlobalInstallLock(locked) {
   isInstalling = locked;
-  document.querySelectorAll('[data-install]').forEach((btn) => {
-    btn.disabled = locked;
-    btn.style.opacity = locked ? '0.5' : '';
-    btn.style.cursor = locked ? 'not-allowed' : '';
+  const selectors = [
+    '[data-install]',
+    '[data-task]',
+    '[data-clear]',
+    '[data-tutorial]',
+    '[data-powerplan-set]',
+    '[data-visualfx-set]',
+    '#powerplan-btn',
+    '#visualfx-btn',
+    '#cleantemp-btn',
+    '#home-cleantemp-btn',
+    '#create-restore-btn'
+  ];
+  selectors.forEach((sel) => {
+    document.querySelectorAll(sel).forEach((btn) => {
+      btn.disabled = locked;
+    });
   });
-  document.querySelectorAll('[data-task]').forEach((btn) => {
-    btn.disabled = locked;
-    btn.style.opacity = locked ? '0.5' : '';
-    btn.style.cursor = locked ? 'not-allowed' : '';
-  });
-  document.querySelectorAll('[data-clear]').forEach((btn) => {
-    btn.disabled = locked;
-    btn.style.opacity = locked ? '0.5' : '';
-    btn.style.cursor = locked ? 'not-allowed' : '';
-  });
-  document.querySelectorAll('[data-tutorial]').forEach((btn) => {
-    btn.disabled = locked;
-    btn.style.opacity = locked ? '0.5' : '';
-    btn.style.cursor = locked ? 'not-allowed' : '';
-  });
-  const pp = document.getElementById('powerplan-btn');
-  if (pp) { pp.disabled = locked; pp.style.opacity = locked ? '0.5' : ''; pp.style.cursor = locked ? 'not-allowed' : ''; }
-  const vfx = document.getElementById('visualfx-btn');
-  if (vfx) { vfx.disabled = locked; vfx.style.opacity = locked ? '0.5' : ''; vfx.style.cursor = locked ? 'not-allowed' : ''; }
-  const ct = document.getElementById('cleantemp-btn');
-  if (ct) { ct.disabled = locked; ct.style.opacity = locked ? '0.5' : ''; ct.style.cursor = locked ? 'not-allowed' : ''; }
 }
 
 const notifiedPackages = new Set();
@@ -338,7 +391,8 @@ const notifiedPackages = new Set();
 function notifyOnce(pkg) {
   if (notifiedPackages.has(pkg)) return;
   notifiedPackages.add(pkg);
-  const card = getCardByInstall(pkg);
+  const btn = document.querySelector(`[data-install="${pkg}"]`);
+  const card = btn?.closest('.action-card');
   const displayName = card?.dataset?.name || pkg;
   window.api.notify({
     title: t('notifyInstalledTitle'),
@@ -388,6 +442,7 @@ document.querySelectorAll('[data-install]').forEach((btn) => {
         key: 'unexpectedError',
         vars: { msg: err.message }
       });
+      setCardState(pkg, 'error');
     } finally {
       setGlobalInstallLock(false);
     }
@@ -395,8 +450,10 @@ document.querySelectorAll('[data-install]').forEach((btn) => {
 });
 
 document.querySelectorAll('[data-url]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    window.api.openExternal(btn.dataset.url);
+  btn.addEventListener('click', async () => {
+    try {
+      await window.api.openExternal(btn.dataset.url);
+    } catch (_) {}
   });
 });
 
@@ -404,10 +461,8 @@ document.querySelectorAll('[data-task]').forEach((btn) => {
   btn.addEventListener('click', async () => {
     if (isInstalling) return;
     const task = btn.dataset.task;
-    const original = btn.textContent;
     try {
       setGlobalInstallLock(true);
-      btn.disabled = true;
       btn.textContent = t('running');
       appendLog('maintenance-log', '', 'info', null, {
         prefix: '\n> ',
@@ -424,9 +479,8 @@ document.querySelectorAll('[data-task]').forEach((btn) => {
       });
     } finally {
       stopSpinner('maintenance-log');
-      btn.disabled = false;
-      btn.textContent = original;
       setGlobalInstallLock(false);
+      btn.textContent = btn.dataset.i18n ? t(btn.dataset.i18n) : t('run');
     }
   });
 });
@@ -436,6 +490,7 @@ document.querySelectorAll('[data-clear]').forEach((btn) => {
     if (isInstalling) return;
     const logId = btn.dataset.clear;
     const log = document.getElementById(logId);
+    if (!log) return;
     log.innerHTML = '';
     progressLines.forEach((value, key) => {
       if (value.parentElement === log) progressLines.delete(key);
@@ -453,6 +508,14 @@ function refreshOptimizeButtons() {
   if (vfx) {
     vfx.textContent = visualFxMode === 'performance' ? t('visualFxPerformanceActive') : t('visualFxDefaultActive');
   }
+  document.querySelectorAll('[data-powerplan-set]').forEach((b) => {
+    const isHighTarget = b.dataset.powerplanSet === 'high';
+    b.classList.toggle('active', powerPlanMode === 'high' ? isHighTarget : !isHighTarget);
+  });
+  document.querySelectorAll('[data-visualfx-set]').forEach((b) => {
+    const isPerfTarget = b.dataset.visualfxSet === 'performance';
+    b.classList.toggle('active', visualFxMode === 'performance' ? isPerfTarget : !isPerfTarget);
+  });
 }
 
 async function loadOptimizeState() {
@@ -471,12 +534,9 @@ async function loadOptimizeState() {
   refreshOptimizeButtons();
 }
 
-document.getElementById('powerplan-btn')?.addEventListener('click', async () => {
+async function applyPowerPlanChange(targetMode) {
   if (isInstalling) return;
-  const btn = document.getElementById('powerplan-btn');
-  const targetMode = powerPlanMode === 'high' ? 'balanced' : 'high';
   setGlobalInstallLock(true);
-  btn.disabled = true;
   appendLog('maintenance-log', '', 'info', null, {
     prefix: '\n> ',
     key: targetMode === 'high' ? 'powerPlanApplyingHigh' : 'powerPlanApplyingBalanced'
@@ -498,17 +558,13 @@ document.getElementById('powerplan-btn')?.addEventListener('click', async () => 
     scrollLogToBottom('maintenance-log');
   } finally {
     stopSpinner('maintenance-log');
-    btn.disabled = false;
     setGlobalInstallLock(false);
   }
-});
+}
 
-document.getElementById('visualfx-btn')?.addEventListener('click', async () => {
+async function applyVisualFxChange(targetMode) {
   if (isInstalling) return;
-  const btn = document.getElementById('visualfx-btn');
-  const targetMode = visualFxMode === 'performance' ? 'default' : 'performance';
   setGlobalInstallLock(true);
-  btn.disabled = true;
   appendLog('maintenance-log', '', 'info', null, {
     prefix: '\n> ',
     key: targetMode === 'performance' ? 'visualFxApplyingPerf' : 'visualFxApplyingDefault'
@@ -530,18 +586,14 @@ document.getElementById('visualfx-btn')?.addEventListener('click', async () => {
     scrollLogToBottom('maintenance-log');
   } finally {
     stopSpinner('maintenance-log');
-    btn.disabled = false;
     setGlobalInstallLock(false);
   }
-});
+}
 
-document.getElementById('cleantemp-btn')?.addEventListener('click', async () => {
+async function runCleanTemp(triggerBtn) {
   if (isInstalling) return;
-  const btn = document.getElementById('cleantemp-btn');
   setGlobalInstallLock(true);
-  btn.disabled = true;
-  const original = btn.textContent;
-  btn.textContent = t('running');
+  if (triggerBtn) triggerBtn.textContent = t('running');
   appendLog('maintenance-log', '', 'info', null, {
     prefix: '\n> ',
     key: 'cleanTempStarting'
@@ -559,11 +611,35 @@ document.getElementById('cleantemp-btn')?.addEventListener('click', async () => 
     scrollLogToBottom('maintenance-log');
   } finally {
     stopSpinner('maintenance-log');
-    btn.disabled = false;
-    btn.textContent = original;
     setGlobalInstallLock(false);
+    if (triggerBtn) triggerBtn.textContent = t(triggerBtn.dataset.i18n || 'cleanTempBtn');
   }
+}
+
+document.getElementById('powerplan-btn')?.addEventListener('click', () => {
+  applyPowerPlanChange(powerPlanMode === 'high' ? 'balanced' : 'high');
 });
+
+document.querySelectorAll('[data-powerplan-set]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const targetMode = btn.dataset.powerplanSet === 'high' ? 'high' : 'balanced';
+    applyPowerPlanChange(targetMode);
+  });
+});
+
+document.getElementById('visualfx-btn')?.addEventListener('click', () => {
+  applyVisualFxChange(visualFxMode === 'performance' ? 'default' : 'performance');
+});
+
+document.querySelectorAll('[data-visualfx-set]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const targetMode = btn.dataset.visualfxSet === 'performance' ? 'performance' : 'default';
+    applyVisualFxChange(targetMode);
+  });
+});
+
+document.getElementById('cleantemp-btn')?.addEventListener('click', (e) => runCleanTemp(e.currentTarget));
+document.getElementById('home-cleantemp-btn')?.addEventListener('click', (e) => runCleanTemp(e.currentTarget));
 
 function showCopyFeedback(codeEl) {
   const feedback = document.createElement('span');
@@ -726,6 +802,15 @@ document.getElementById('guide-modal')?.addEventListener('click', (e) => {
   if (e.target.id === 'guide-modal') closeGuide();
 });
 
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    const tutModal = document.getElementById('tutorial-modal');
+    if (tutModal && !tutModal.classList.contains('hidden')) closeTutorial();
+    const gModal = document.getElementById('guide-modal');
+    if (gModal && !gModal.classList.contains('hidden')) closeGuide();
+  }
+});
+
 const INSTALLING_LOG_KEYS = new Set([
   'logDownloadDoneExec',
   'logDownloadDoneExtract',
@@ -740,15 +825,16 @@ const INSTALLING_LOG_KEYS = new Set([
 
 window.api.onInstallProgress(({ pkg, msg, msgKey, msgVars, type, progressId, installPct }) => {
   if (type === 'install-progress' && typeof installPct === 'number') {
-    const card = getCardByInstall(pkg);
-    if (!card) return;
-    const progressFill = card.querySelector('.progress-fill');
-    const progressBar = card.querySelector('.progress-bar');
-    if (progressFill && progressBar) {
-      progressBar.classList.remove('hidden');
-      const scaled = 40 + Math.round((installPct / 100) * 60);
-      progressFill.style.width = scaled + '%';
-    }
+    getButtonsByInstall(pkg).forEach((btn) => {
+      const card = btn.closest('.action-card');
+      const progressFill = card?.querySelector('.progress-fill');
+      const progressBar = card?.querySelector('.progress-bar');
+      if (progressFill && progressBar) {
+        progressBar.classList.remove('hidden');
+        const scaled = 40 + Math.round((installPct / 100) * 60);
+        progressFill.style.width = `${scaled}%`;
+      }
+    });
     return;
   }
 
@@ -759,30 +845,31 @@ window.api.onInstallProgress(({ pkg, msg, msgKey, msgVars, type, progressId, ins
     fallback: msg
   });
 
-  const card = getCardByInstall(pkg);
-  if (!card) return;
-  const progressFill = card.querySelector('.progress-fill');
-  const progressBar = card.querySelector('.progress-bar');
-
   const pctVal = msgVars && typeof msgVars.pct === 'number' ? msgVars.pct : null;
-  if (progressFill && progressBar) {
-    if (pctVal !== null) {
-      progressBar.classList.remove('hidden');
-      const scaled = Math.round((pctVal / 100) * 40);
-      progressFill.style.width = scaled + '%';
-    } else if (msg && msg.includes('%')) {
-      const match = msg.match(/(\d+)%/);
-      if (match) {
+  let resolvedDownloadPct = pctVal;
+  if (resolvedDownloadPct === null && msg && msg.includes('%')) {
+    const match = msg.match(/(\d+)%/);
+    if (match) resolvedDownloadPct = parseInt(match[1], 10);
+  }
+
+  if (resolvedDownloadPct !== null) {
+    const scaled = Math.round((resolvedDownloadPct / 100) * 40);
+    getButtonsByInstall(pkg).forEach((btn) => {
+      const card = btn.closest('.action-card');
+      const progressFill = card?.querySelector('.progress-fill');
+      const progressBar = card?.querySelector('.progress-bar');
+      if (progressFill && progressBar) {
         progressBar.classList.remove('hidden');
-        const scaled = Math.round((parseInt(match[1], 10) / 100) * 40);
-        progressFill.style.width = scaled + '%';
+        progressFill.style.width = `${scaled}%`;
       }
-    }
+    });
   }
 
   if (type === 'success') {
-    const pf = card.querySelector('.progress-fill');
-    if (pf) pf.style.width = '100%';
+    getButtonsByInstall(pkg).forEach((btn) => {
+      const pf = btn.closest('.action-card')?.querySelector('.progress-fill');
+      if (pf) pf.style.width = '100%';
+    });
     setCardState(pkg, 'done');
     notifyOnce(pkg);
   } else if (type === 'error') {
@@ -808,14 +895,14 @@ window.api.onTaskProgress(({ task, msg, msgKey, msgVars, type }) => {
 
 window.api.onBackupProgress(({ msg, msgKey, msgVars, type }) => {
   appendLog('backup-log', msg, type, null, {
-    prefix: `[${Date.now()}] `,
+    prefix: '[restore] ',
     key: msgKey,
     vars: msgVars,
     fallback: msg
   });
 });
 
-document.getElementById('create-restore-btn').addEventListener('click', async () => {
+document.getElementById('create-restore-btn')?.addEventListener('click', async () => {
   if (isInstalling) return;
   const btn = document.getElementById('create-restore-btn');
   try {
@@ -839,7 +926,7 @@ document.getElementById('create-restore-btn').addEventListener('click', async ()
   }
 });
 
-document.getElementById('open-restore-btn').addEventListener('click', () => {
+document.getElementById('open-restore-btn')?.addEventListener('click', () => {
   window.api.openRestoreTool();
 });
 
@@ -851,7 +938,7 @@ document.querySelectorAll('.search-input').forEach((input) => {
     if (!tab) return;
     tab.querySelectorAll('.action-card').forEach((card) => {
       const name = (card.dataset.name || '').toLowerCase();
-      card.classList.toggle('hidden', query && !name.includes(query));
+      card.classList.toggle('hidden', Boolean(query && !name.includes(query)));
     });
   });
 });
@@ -878,7 +965,7 @@ window.addEventListener('resize', resizeCanvas);
 
 function launchConfetti() {
   confettiParticles = [];
-  const colors = ['#22c55e', '#ff7a1a', '#fafafa', '#ec4899', '#06b6d4', '#eab308'];
+  const colors = ['#22c55e', '#ff6b1a', '#f4f4f0', '#ec4899', '#06b6d4', '#eab308'];
   for (let i = 0; i < 180; i++) {
     confettiParticles.push({
       x: Math.random() * canvas.width,
@@ -923,98 +1010,103 @@ function updateConfetti() {
   }
 }
 
+async function hydratePackagesStatus() {
+  if (typeof window.api.checkPackagesStatus !== 'function') return;
+  try {
+    const statuses = await window.api.checkPackagesStatus();
+    if (!statuses || typeof statuses !== 'object') return;
+    Object.keys(statuses).forEach((pkg) => {
+      const val = statuses[pkg];
+      if (val === 'installed' || val === 'update' || val === 'install') {
+        packageStatuses[pkg] = val;
+      }
+    });
+    refreshAllPackageButtons();
+  } catch (_) {}
+}
+
 async function init() {
   applyLang('pt');
 
-  const version = await window.api.getVersion();
-  document.getElementById('current-version').textContent = `v${version}`;
+  currentAppVersion = await window.api.getVersion();
+  document.getElementById('current-version').textContent = `v${currentAppVersion}`;
+  refreshUpdateStatusText();
 
-  isAdmin = await window.api.getAdminStatus();
-  refreshAdminBadge();
+  try {
+    latestUpdateInfo = await window.api.checkUpdate();
+    refreshUpdateStatusText();
 
-  const update = await window.api.checkUpdate();
-  if (update.hasUpdate) {
-    const btn = document.getElementById('update-btn');
-    const info = document.getElementById('update-info');
-    btn.classList.remove('hidden');
-    info.textContent = t('updateAvailable', { v: update.latest });
-    info.classList.add('blink');
+    if (latestUpdateInfo && latestUpdateInfo.hasUpdate) {
+      const btn = document.getElementById('update-btn');
 
-    if (typeof window.api.onUpdateProgress === 'function') {
-      window.api.onUpdateProgress(({ pct, stage }) => {
-        info.classList.remove('blink');
-        if (stage === 'applying') {
-          info.textContent = t('updateApplying');
-        } else {
-          info.textContent = t('updateDownloading', { pct: pct ?? 0 });
+      if (typeof window.api.onUpdateProgress === 'function') {
+        window.api.onUpdateProgress(({ pct, stage }) => {
+          updateStageState = { stage: stage === 'applying' ? 'applying' : 'downloading', pct: pct ?? 0 };
+          refreshUpdateStatusText();
+        });
+      }
+
+      btn?.addEventListener('click', async () => {
+        if (isUpdating || isInstalling) return;
+        if (!latestUpdateInfo.assetUrl) {
+          if (latestUpdateInfo.url) window.api.openExternal(latestUpdateInfo.url);
+          return;
+        }
+
+        isUpdating = true;
+        btn.disabled = true;
+        updateStageState = { stage: 'downloading', pct: 0 };
+        refreshUpdateStatusText();
+
+        try {
+          const res = await window.api.applyUpdate({
+            assetUrl: latestUpdateInfo.assetUrl,
+            assetName: latestUpdateInfo.assetName
+          });
+          if (!res || !res.ok) {
+            updateStageState = { stage: 'error', error: res?.error };
+            refreshUpdateStatusText();
+            isUpdating = false;
+            btn.disabled = false;
+          }
+        } catch (e) {
+          updateStageState = { stage: 'error' };
+          refreshUpdateStatusText();
+          isUpdating = false;
+          btn.disabled = false;
         }
       });
     }
+  } catch (_) {}
 
-    let isUpdating = false;
-    btn.addEventListener('click', async () => {
-      if (isUpdating || isInstalling) return;
-      if (!update.assetUrl) {
-        if (update.url) window.api.openExternal(update.url);
-        return;
-      }
+  try {
+    lastGpuData = await window.api.detectGpu();
+    refreshGpuDisplays();
+    const gpuTags = document.getElementById('gpu-tags');
+    if (gpuTags && lastGpuData?.vendors?.length) {
+      gpuTags.innerHTML = '';
+      ['amd', 'nvidia', 'intel'].forEach((v) => {
+        const tag = document.createElement('span');
+        tag.className = 'gpu-tag' + (lastGpuData.vendors.includes(v) ? ' active' : '');
+        tag.textContent = v;
+        gpuTags.appendChild(tag);
+      });
 
-      isUpdating = true;
-      btn.disabled = true;
-      btn.style.opacity = '0.6';
-      btn.style.cursor = 'not-allowed';
-      info.classList.remove('blink');
-      info.textContent = t('updateDownloading', { pct: 0 });
-
-      try {
-        const res = await window.api.applyUpdate({
-          assetUrl: update.assetUrl,
-          assetName: update.assetName
-        });
-        if (!res || !res.ok) {
-          info.textContent = (res && res.error) ? res.error : t('updateError');
-          isUpdating = false;
-          btn.disabled = false;
-          btn.style.opacity = '';
-          btn.style.cursor = '';
+      document.querySelectorAll('[data-vendor]').forEach((card) => {
+        const vendor = card.dataset.vendor;
+        if (!lastGpuData.vendors.includes(vendor)) {
+          card.style.opacity = '0.52';
+        } else {
+          card.classList.add('is-detected');
         }
-      } catch (e) {
-        info.textContent = t('updateError');
-        isUpdating = false;
-        btn.disabled = false;
-        btn.style.opacity = '';
-        btn.style.cursor = '';
-      }
-    });
-  }
-
-  const gpu = await window.api.detectGpu();
-  const gpuName = document.getElementById('gpu-name');
-  const gpuTags = document.getElementById('gpu-tags');
-  if (!gpu.vendors.length) {
-    gpuName.textContent = t('noGpuDetected');
-  } else {
-    gpuName.textContent = gpu.raw || t('detectedGpu');
-    ['amd', 'nvidia', 'intel'].forEach((v) => {
-      const tag = document.createElement('span');
-      tag.className = 'gpu-tag' + (gpu.vendors.includes(v) ? ' active' : '');
-      tag.textContent = v;
-      gpuTags.appendChild(tag);
-    });
-
-    document.querySelectorAll('[data-vendor]').forEach((card) => {
-      const vendor = card.dataset.vendor;
-      if (!gpu.vendors.includes(vendor)) {
-        card.style.opacity = '0.55';
-      } else {
-        card.style.borderColor = 'var(--border-strong)';
-      }
-    });
-  }
+      });
+    }
+  } catch (_) {}
 
   sortAllLists();
   refreshLogPlaceholders();
   loadOptimizeState();
+  hydratePackagesStatus();
 }
 
 init();

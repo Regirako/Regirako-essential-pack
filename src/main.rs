@@ -60,9 +60,9 @@ fn main() {
 
     let mut win_builder = WindowBuilder::new()
         .with_title("Regirako: Essential Pack")
-        .with_inner_size(LogicalSize::new(1180.0, 780.0))
-        .with_min_inner_size(LogicalSize::new(1000.0, 680.0))
-        .with_background_color((10, 10, 10, 255));
+        .with_inner_size(LogicalSize::new(1200.0, 790.0))
+        .with_min_inner_size(LogicalSize::new(1020.0, 680.0))
+        .with_background_color((16, 18, 21, 255));
 
     if let Some(icon) = load_window_icon() {
         win_builder = win_builder.with_window_icon(Some(icon));
@@ -76,7 +76,7 @@ fn main() {
     let ipc_proxy = proxy.clone();
 
     let webview = WebViewBuilder::new_with_web_context(&mut web_context)
-        .with_background_color((10, 10, 10, 255))
+        .with_background_color((16, 18, 21, 255))
         .with_devtools(cfg!(debug_assertions))
         .with_https_scheme(true)
         .with_initialization_script(ipc::INIT_SCRIPT)

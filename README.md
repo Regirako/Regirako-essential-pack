@@ -88,6 +88,6 @@ Curadoria direta para download oficial de utilitários e ferramentas voltadas a 
 
 <div align="center">
 
-Distribuído sob a licença **MIT**.
+Distribuído sob a licença **[MIT](LICENSE)**.
 
 </div>

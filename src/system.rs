@@ -758,9 +758,7 @@ fn clean_dir_recursive(dir: &Path, freed: &mut u64, deleted: &mut u64, errors: &
         }
         if ft.is_dir() {
             clean_dir_recursive(&full, freed, deleted, errors);
-            if fs::remove_dir(&full).is_err() {
-                *errors += 1;
-            }
+            let _ = fs::remove_dir(&full);
         } else {
             let size = fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
             if fs::remove_file(&full).is_ok() {

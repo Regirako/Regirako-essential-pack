@@ -4,641 +4,678 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Regirako: Essential Pack</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
-<body>
+<body class="on-home">
   <div class="app">
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="logo-wrap">
-          <div class="logo-glow"></div>
-          <img src="../assets/regirako.png" alt="Regirako" class="logo-img" />
-        </div>
-        <div class="brand-text">
-          <span>Essential Pack</span>
-        </div>
-      </div>
+    <header class="top-header" id="top-header">
+      <button type="button" class="brand-lockup" data-goto="home">
+        <img src="../assets/regirako.png" alt="Regirako" class="brand-logo" />
+        <span class="brand-name">Regirako: Essential Pack</span>
+      </button>
 
-      <nav>
-        <button class="nav-item active" data-tab="home"><span class="nav-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8.35 1.65a.5.5 0 0 0-.7 0l-6 5.7A.5.5 0 0 0 2 8.2V14a1 1 0 0 0 1 1h3.5v-4.25a.75.75 0 0 1 .75-.75h1.5a.75.75 0 0 1 .75.75V15H13a1 1 0 0 0 1-1V8.2a.5.5 0 0 0 .35-.85l-6-5.7Z"/></svg></span><span data-i18n="home">Início</span></button>
-        <button class="nav-item" data-tab="runtimes"><span class="nav-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 1.75 14 5 8 8.25 2 5 8 1.75Z" fill="currentColor"/><path d="M2.6 8 8 10.9 13.4 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M2.6 10.9 8 13.8 13.4 10.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span data-i18n="runtimes">Programas Essenciais</span></button>
-        <button class="nav-item" data-tab="drivers"><span class="nav-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1.75" y="4" width="12.5" height="7" rx="1.5" stroke="currentColor" stroke-width="1.4"/><circle cx="5.75" cy="7.5" r="1.45" fill="currentColor"/><circle cx="10.25" cy="7.5" r="1.45" fill="currentColor"/><path d="M4.5 11v1.5h5V11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span data-i18n="drivers">Drivers da Placa de Vídeo</span></button>
-        <button class="nav-item" data-tab="maintenance"><span class="nav-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M4.75 6.25 6.75 8 4.75 9.75" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.5 9.75h2.75" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span><span data-i18n="maintenance">Manutenção do Computador</span></button>
-        <button class="nav-item" data-tab="recommended"><span class="nav-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="2" width="5.2" height="5.2" rx="1.3"/><rect x="8.8" y="2" width="5.2" height="5.2" rx="1.3" opacity=".55"/><rect x="2" y="8.8" width="5.2" height="5.2" rx="1.3"/><rect x="8.8" y="8.8" width="5.2" height="5.2" rx="1.3"/></svg></span><span data-i18n="recommended">Programas Recomendados</span></button>
-        <button class="nav-item" data-tab="backups"><span class="nav-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 1.6 13 3.7v4.1c0 3.2-2.1 5.4-5 6.6-2.9-1.2-5-3.4-5-6.6V3.7L8 1.6Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.75 8.1 7.3 9.65l3.05-3.1" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span data-i18n="backups">Criar Ponto de Restauração</span></button>
+      <nav class="top-nav" aria-label="Primary navigation">
+        <button type="button" class="nav-item active" data-tab="home" data-i18n="navHome">Início</button>
+        <button type="button" class="nav-item" data-tab="runtimes" data-i18n="navRuntimes">Essenciais</button>
+        <button type="button" class="nav-item" data-tab="drivers" data-i18n="navDrivers">Drivers</button>
+        <button type="button" class="nav-item" data-tab="maintenance" data-i18n="navMaintenance">Manutenção</button>
+        <button type="button" class="nav-item" data-tab="recommended" data-i18n="navRecommended">Recomendados</button>
+        <button type="button" class="nav-item" data-tab="backups" data-i18n="navBackups">Restauração</button>
       </nav>
 
-      <div class="lang-picker">
-        <button class="lang-btn active" data-lang="pt">PT</button>
-        <button class="lang-btn" data-lang="en">EN</button>
-        <button class="lang-btn" data-lang="es">ES</button>
-        <button class="lang-btn" data-lang="ru">RU</button>
+      <div class="top-meta">
+        <div class="lang-picker" role="group" aria-label="Language">
+          <button type="button" class="lang-btn active" data-lang="pt">PT</button>
+          <span class="meta-sep" aria-hidden="true">·</span>
+          <button type="button" class="lang-btn" data-lang="en">EN</button>
+          <span class="meta-sep" aria-hidden="true">·</span>
+          <button type="button" class="lang-btn" data-lang="es">ES</button>
+          <span class="meta-sep" aria-hidden="true">·</span>
+          <button type="button" class="lang-btn" data-lang="ru">RU</button>
+        </div>
+        <span id="current-version" class="version-label">-</span>
       </div>
-
-      <div class="version-box">
-        <span data-i18n="installedVersion">Versão instalada</span>
-        <strong id="current-version">-</strong>
-        <button id="update-btn" class="update-btn hidden">
-          <span class="pulse"></span> <span data-i18n="update">Atualizar</span>
-        </button>
-        <span id="update-info" class="update-info"></span>
-      </div>
-    </aside>
+    </header>
 
     <main class="content">
-      <header class="topbar">
-        <h2 id="page-title">Início</h2>
-        <div id="admin-badge" class="admin-badge">Verificando permissões...</div>
-      </header>
-
-      <section class="tab active" id="tab-home">
+      <section class="tab tab-home active" id="tab-home">
         <div class="hero-video">
           <video class="hero-video-bg" autoplay muted loop playsinline>
             <source src="../assets/background.mp4" type="video/mp4" />
           </video>
           <div class="hero-overlay"></div>
           <div class="hero-content">
-            <h3 data-i18n="heroTitle">Deixe seu PC pronto para qualquer jogo</h3>
-            <p data-i18n="heroText">Instale programas essenciais, atualize drivers e faça manutenção em poucos cliques.</p>
-          </div>
-        </div>
-        <div class="cards">
-          <div class="card" data-goto="runtimes">
-            <div class="card-icon">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
-                <path d="M12 3 21 7.5 12 12 3 7.5 12 3Z" fill="#ff7a1a"/>
-                <path d="M3 12l9 4.5 9-4.5" stroke="#e4e4e7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                <path d="M3 16.5 12 21l9-4.5" stroke="#a1a1aa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </div>
-            <h4 data-i18n="runtimes">Programas Essenciais</h4>
-            <p data-i18n="cardRuntimesText">DirectX, Visual C++, Xbox e mais</p>
-          </div>
-
-          <div class="card" data-goto="drivers">
-            <div class="card-icon">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
-                <rect x="2.5" y="6" width="19" height="10.5" rx="2.2" fill="#e4e4e7" fill-opacity="0.14" stroke="#e4e4e7" stroke-width="1.8"/>
-                <circle cx="8.5" cy="11.25" r="2.6" fill="#e4e4e7"/>
-                <circle cx="15.5" cy="11.25" r="2.6" fill="#ff7a1a"/>
-                <circle cx="8.5" cy="11.25" r="0.9" fill="#18181b"/>
-                <circle cx="15.5" cy="11.25" r="0.9" fill="#18181b"/>
-                <path d="M6.5 16.5V19h7.5v-2.5" stroke="#a1a1aa" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </div>
-            <h4 data-i18n="drivers">Drivers da Placa de Vídeo</h4>
-            <p data-i18n="cardDriversText">AMD, NVIDIA, Intel</p>
-          </div>
-
-          <div class="card" data-goto="maintenance">
-            <div class="card-icon">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
-                <rect x="3" y="4" width="18" height="16" rx="3" fill="#e4e4e7" fill-opacity="0.14" stroke="#e4e4e7" stroke-width="1.8"/>
-                <path d="M7.5 9.5 10.5 12l-3 2.5" stroke="#ff7a1a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                <path d="M12.5 14.5h4" stroke="#e4e4e7" stroke-width="2" stroke-linecap="round"/>
-              </svg>
-            </div>
-            <h4 data-i18n="maintenance">Manutenção do Computador</h4>
-            <p data-i18n="cardMaintenanceText">chkdsk, sfc, DISM e mais</p>
-          </div>
-
-          <div class="card" data-goto="recommended">
-            <div class="card-icon">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
-                <rect x="3.5" y="3.5" width="7.25" height="7.25" rx="2" fill="#e4e4e7"/>
-                <rect x="13.25" y="3.5" width="7.25" height="7.25" rx="2" fill="#ff7a1a"/>
-                <rect x="3.5" y="13.25" width="7.25" height="7.25" rx="2" fill="#a1a1aa"/>
-                <rect x="13.25" y="13.25" width="7.25" height="7.25" rx="2" fill="#e4e4e7"/>
-              </svg>
-            </div>
-            <h4 data-i18n="recommended">Programas Recomendados</h4>
-            <p data-i18n="cardRecommendedText">Steam, VLC, 7-Zip e mais</p>
-          </div>
-
-          <div class="card" data-goto="backups">
-            <div class="card-icon">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
-                <path d="M12 2.5 19.5 5.6v5.9c0 4.6-3.1 7.9-7.5 9.7-4.4-1.8-7.5-5.1-7.5-9.7V5.6L12 2.5Z" fill="#e4e4e7" fill-opacity="0.14" stroke="#e4e4e7" stroke-width="1.8" stroke-linejoin="round"/>
-                <path d="m8.75 12.1 2.25 2.25 4.4-4.5" stroke="#ff7a1a" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </div>
-            <h4 data-i18n="backups">Criar Ponto de Restauração</h4>
-            <p data-i18n="cardBackupsText">Pontos de restauração do Windows</p>
+            <h1 data-i18n="heroTitle">Drivers, runtimes e manutenção sem atrito.</h1>
+            <p data-i18n="heroText">Verifique o que está em dia, atualize componentes antigos e execute ajustes no sistema.</p>
+            <button type="button" class="btn-primary" id="open-guide-btn">
+              <svg width="11" height="12" viewBox="0 0 12 14" fill="currentColor" aria-hidden="true"><path d="M1.5 1.8a.9.9 0 0 1 1.36-.77l8 4.7a.9.9 0 0 1 0 1.54l-8 4.7a.9.9 0 0 1-1.36-.77V1.8Z"/></svg>
+              <span data-i18n="guideBannerBtn">Abrir guia rápido</span>
+            </button>
           </div>
         </div>
 
-        <div class="guide-banner">
-          <div class="guide-banner-text">
-            <h4 data-i18n="guideBannerTitle">Novo por aqui? Comece pelo guia rápido</h4>
-            <p data-i18n="guideBannerText">Siga a ordem recomendada para preparar seu PC do jeito certo e evitar problemas comuns.</p>
+        <div class="horizon-strip">
+          <button type="button" class="horizon-gpu" data-goto="drivers">
+            <span data-i18n="detectedGpuColon">Placa detectada:</span>
+            <strong id="home-gpu-name" data-i18n="gpuDetecting">Detectando...</strong>
+          </button>
+
+          <div class="horizon-update" id="app-update-area">
+            <span id="update-info" class="update-info"></span>
+            <button type="button" id="update-btn" class="update-btn hidden" data-i18n="updateDownloadNow">Baixar e atualizar agora</button>
           </div>
-          <button class="action-btn accent-btn" id="open-guide-btn" data-i18n="guideBannerBtn">Abrir guia rápido</button>
+        </div>
+
+        <div class="signal-cols-2 home-cols-2">
+          <div class="signal-col">
+            <div>
+              <h2 class="col-heading" data-i18n="homeQuickRuntimesTitle">Runtimes e pacotes essenciais</h2>
+              <div class="signal-list">
+                <div class="signal-row action-card" data-name="DirectX End-User Runtime">
+                  <div class="row-main">
+                    <div class="row-text">
+                      <span class="row-title">DirectX End-User Runtime</span>
+                      <span class="row-sub" data-i18n="subDirectxShort">Bibliotecas atuais e legadas 9.0c</span>
+                    </div>
+                    <div class="progress-bar hidden"><div class="progress-fill"></div></div>
+                  </div>
+                  <button type="button" class="pkg-state-btn" data-install="directx" data-state="install">Instalar</button>
+                </div>
+
+                <div class="signal-row action-card" data-name="Visual C++ Redistributable AIO">
+                  <div class="row-main">
+                    <div class="row-text">
+                      <span class="row-title">Visual C++ Redistributable AIO</span>
+                      <span class="row-sub" data-i18n="subVcredistShort">Todas as versões x86 e x64</span>
+                    </div>
+                    <div class="progress-bar hidden"><div class="progress-fill"></div></div>
+                  </div>
+                  <button type="button" class="pkg-state-btn" data-install="vcredist" data-state="install">Instalar</button>
+                </div>
+
+                <div class="signal-row action-card" data-name=".NET 10.0 SDK">
+                  <div class="row-main">
+                    <div class="row-text">
+                      <span class="row-title">.NET 10.0 SDK</span>
+                      <span class="row-sub" data-i18n="subDotnetShort">Runtimes oficiais da Microsoft</span>
+                    </div>
+                    <div class="progress-bar hidden"><div class="progress-fill"></div></div>
+                  </div>
+                  <button type="button" class="pkg-state-btn" data-install="dotnetsdk" data-state="install">Instalar</button>
+                </div>
+
+                <div class="signal-row action-card" data-name="Java (JRE)">
+                  <div class="row-main">
+                    <div class="row-text">
+                      <span class="row-title">Java (JRE)</span>
+                      <span class="row-sub" data-i18n="subJavaShort">Ambiente Windows 64 bits off-line</span>
+                    </div>
+                    <div class="progress-bar hidden"><div class="progress-fill"></div></div>
+                  </div>
+                  <button type="button" class="pkg-state-btn" data-install="java" data-state="install">Instalar</button>
+                </div>
+
+                <div class="signal-row action-card" data-name="Xbox Installer Gaming App">
+                  <div class="row-main">
+                    <div class="row-text">
+                      <span class="row-title">Xbox App</span>
+                      <span class="row-sub" data-i18n="subXboxShort">Aplicativo oficial da Microsoft Store</span>
+                    </div>
+                    <div class="progress-bar hidden"><div class="progress-fill"></div></div>
+                  </div>
+                  <button type="button" class="pkg-state-btn" data-install="xbox" data-state="install">Instalar</button>
+                </div>
+              </div>
+            </div>
+
+            <button type="button" class="col-footer-link" data-goto="runtimes">
+              <span data-i18n="seeAllPackages">Ver todos os 14 pacotes</span>
+              <span class="arrow" aria-hidden="true">→</span>
+            </button>
+          </div>
+
+          <div class="signal-col">
+            <div>
+              <h2 class="col-heading" data-i18n="homeQuickToolsTitle">Otimização e ferramentas</h2>
+              <div class="signal-list">
+                <div class="signal-row">
+                  <span class="row-title" data-i18n="optEnergyLabel">Plano de energia</span>
+                  <div class="seg-control" id="home-powerplan-seg">
+                    <button type="button" class="seg-btn" data-powerplan-set="balanced" data-i18n="optModeDefault">Padrão</button>
+                    <button type="button" class="seg-btn" data-powerplan-set="high" data-i18n="optModeHigh">Alto</button>
+                  </div>
+                </div>
+
+                <div class="signal-row">
+                  <span class="row-title" data-i18n="optVisualsLabel">Efeitos visuais</span>
+                  <div class="seg-control" id="home-visualfx-seg">
+                    <button type="button" class="seg-btn" data-visualfx-set="default" data-i18n="optModeDefault">Padrão</button>
+                    <button type="button" class="seg-btn" data-visualfx-set="performance" data-i18n="optModeFast">Rápido</button>
+                  </div>
+                </div>
+
+                <div class="signal-row">
+                  <span class="row-title" data-i18n="titleCleanTemp">Limpar arquivos temporários</span>
+                  <button type="button" class="text-action accent" id="home-cleantemp-btn" data-i18n="cleanTempBtn">Limpar</button>
+                </div>
+
+                <button type="button" class="signal-row signal-row-link" data-goto="drivers">
+                  <span class="row-title" data-i18n="openDriversTab">Drivers (AMD, NVIDIA, Intel) e DDU</span>
+                  <span class="arrow" aria-hidden="true">→</span>
+                </button>
+
+                <button type="button" class="signal-row signal-row-link" data-goto="backups">
+                  <span class="row-title" data-i18n="openBackupsTab">Criar Ponto de Restauração</span>
+                  <span class="arrow" aria-hidden="true">→</span>
+                </button>
+              </div>
+            </div>
+
+            <button type="button" class="col-footer-link" data-goto="maintenance">
+              <span data-i18n="openMaintenanceTab">Abrir Manutenção do Computador</span>
+              <span class="arrow" aria-hidden="true">→</span>
+            </button>
+          </div>
         </div>
       </section>
 
-      <section class="tab" id="tab-runtimes">
+      <section class="tab tab-inner" id="tab-runtimes">
         <div class="tab-toolbar">
           <input type="text" class="search-input" data-search="runtimes" data-i18n-ph="searchPlaceholder" placeholder="Buscar..." />
         </div>
 
-        <h3 class="section-title" data-i18n="sectionWindowsApps">Aplicativos do Windows</h3>
-        <div class="action-list" data-list="runtimes-windows">
-          <div class="action-card" data-name="DirectX End-User Runtime">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>DirectX End-User Runtime</h4>
-                <p data-i18n="descDirectX"></p>
+        <div class="signal-cols-2 tab-cols-2">
+          <div class="signal-col">
+            <h2 class="col-heading" data-i18n="sectionWindowsApps">Aplicativos do Windows</h2>
+            <div class="action-list signal-list" data-list="runtimes-windows">
+              <div class="signal-row action-card" data-name="DirectX End-User Runtime">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">DirectX End-User Runtime</span>
+                    <span class="row-sub" data-i18n="descDirectX"></span>
+                  </div>
+                  <div class="progress-bar hidden"><div class="progress-fill"></div></div>
+                </div>
+                <button type="button" class="pkg-state-btn" data-install="directx" data-state="install">Instalar</button>
               </div>
-              <div class="progress-bar hidden"><div class="progress-fill"></div></div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-install="directx" data-i18n="install">Instalar</button>
+
+              <div class="signal-row action-card" data-name="Visual C++ Redistributable AIO">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">Visual C++ Redistributable AIO</span>
+                    <span class="row-sub" data-i18n="descVcRedist"></span>
+                  </div>
+                  <div class="progress-bar hidden"><div class="progress-fill"></div></div>
+                </div>
+                <button type="button" class="pkg-state-btn" data-install="vcredist" data-state="install">Instalar</button>
+              </div>
+
+              <div class="signal-row action-card" data-name=".NET Framework 4.8.1 Runtime">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">.NET Framework 4.8.1 Runtime</span>
+                    <span class="row-sub" data-i18n="descNetFramework"></span>
+                  </div>
+                  <div class="progress-bar hidden"><div class="progress-fill"></div></div>
+                </div>
+                <button type="button" class="pkg-state-btn" data-install="netframework" data-state="install">Instalar</button>
+              </div>
+
+              <div class="signal-row action-card" data-name=".NET 10.0 SDK">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">.NET 10.0 SDK</span>
+                    <span class="row-sub" data-i18n="descDotnetSdk"></span>
+                  </div>
+                  <div class="progress-bar hidden"><div class="progress-fill"></div></div>
+                </div>
+                <button type="button" class="pkg-state-btn" data-install="dotnetsdk" data-state="install">Instalar</button>
+              </div>
+
+              <div class="signal-row action-card" data-name="Microsoft XNA Framework 4.0">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">Microsoft XNA Framework 4.0</span>
+                    <span class="row-sub" data-i18n="descXna"></span>
+                  </div>
+                  <div class="progress-bar hidden"><div class="progress-fill"></div></div>
+                </div>
+                <button type="button" class="pkg-state-btn" data-install="xna" data-state="install">Instalar</button>
+              </div>
+
+              <div class="signal-row action-card" data-name="OpenAL 1.1">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">OpenAL 1.1</span>
+                    <span class="row-sub" data-i18n="descOpenal"></span>
+                  </div>
+                  <div class="progress-bar hidden"><div class="progress-fill"></div></div>
+                </div>
+                <button type="button" class="pkg-state-btn" data-install="openal" data-state="install">Instalar</button>
+              </div>
+
+              <div class="signal-row action-card" data-name="Java (JRE)">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">Java (JRE)</span>
+                    <span class="row-sub" data-i18n="descJava"></span>
+                  </div>
+                  <div class="progress-bar hidden"><div class="progress-fill"></div></div>
+                </div>
+                <button type="button" class="pkg-state-btn" data-install="java" data-state="install">Instalar</button>
+              </div>
             </div>
           </div>
-          <div class="action-card" data-name="Visual C++ Redistributable AIO">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>Visual C++ Redistributable AIO</h4>
-                <p data-i18n="descVcRedist"></p>
+
+          <div class="signal-col">
+            <h2 class="col-heading" data-i18n="sectionMicrosoftStore">Aplicativos da Microsoft Store</h2>
+            <div class="action-list signal-list" data-list="runtimes-msstore">
+              <div class="signal-row action-card" data-name="Xbox Installer Gaming App">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">Xbox Installer Gaming App</span>
+                    <span class="row-sub" data-i18n="descXbox"></span>
+                  </div>
+                  <div class="progress-bar hidden"><div class="progress-fill"></div></div>
+                </div>
+                <button type="button" class="pkg-state-btn" data-install="xbox" data-state="install">Instalar</button>
               </div>
-              <div class="progress-bar hidden"><div class="progress-fill"></div></div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-install="vcredist" data-i18n="install">Instalar</button>
-            </div>
-          </div>
-          <div class="action-card" data-name=".NET Framework 4.8.1 Runtime">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>.NET Framework 4.8.1 Runtime</h4>
-                <p data-i18n="descNetFramework"></p>
+
+              <div class="signal-row action-card" data-name="Gaming Services">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">Gaming Services</span>
+                    <span class="row-sub" data-i18n="descGamingServices"></span>
+                  </div>
+                  <div class="progress-bar hidden"><div class="progress-fill"></div></div>
+                </div>
+                <button type="button" class="pkg-state-btn" data-install="gamingservices" data-state="install">Instalar</button>
               </div>
-              <div class="progress-bar hidden"><div class="progress-fill"></div></div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-install="netframework" data-i18n="install">Instalar</button>
-            </div>
-          </div>
-          <div class="action-card" data-name=".NET 10.0 SDK">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>.NET 10.0 SDK</h4>
-                <p data-i18n="descDotnetSdk"></p>
+
+              <div class="signal-row action-card" data-name="Game Bar">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">Game Bar</span>
+                    <span class="row-sub" data-i18n="descGameBar"></span>
+                  </div>
+                  <div class="progress-bar hidden"><div class="progress-fill"></div></div>
+                </div>
+                <button type="button" class="pkg-state-btn" data-install="gamebar" data-state="install">Instalar</button>
               </div>
-              <div class="progress-bar hidden"><div class="progress-fill"></div></div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-install="dotnetsdk" data-i18n="install">Instalar</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="Microsoft XNA Framework 4.0">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>Microsoft XNA Framework 4.0</h4>
-                <p data-i18n="descXna"></p>
+
+              <div class="signal-row action-card" data-name="Xbox Game Bar Plugin">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">Xbox Game Bar Plugin</span>
+                    <span class="row-sub" data-i18n="descGameBarPlugin"></span>
+                  </div>
+                  <div class="progress-bar hidden"><div class="progress-fill"></div></div>
+                </div>
+                <button type="button" class="pkg-state-btn" data-install="gamebarplugin" data-state="install">Instalar</button>
               </div>
-              <div class="progress-bar hidden"><div class="progress-fill"></div></div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-install="xna" data-i18n="install">Instalar</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="OpenAL 1.1">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>OpenAL 1.1</h4>
-                <p data-i18n="descOpenal"></p>
+
+              <div class="signal-row action-card" data-name="Xbox TCUI">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">Xbox TCUI</span>
+                    <span class="row-sub" data-i18n="descXboxTcui"></span>
+                  </div>
+                  <div class="progress-bar hidden"><div class="progress-fill"></div></div>
+                </div>
+                <button type="button" class="pkg-state-btn" data-install="xboxtcui" data-state="install">Instalar</button>
               </div>
-              <div class="progress-bar hidden"><div class="progress-fill"></div></div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-install="openal" data-i18n="install">Instalar</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="Java (JRE)">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>Java (JRE)</h4>
-                <p data-i18n="descJava"></p>
+
+              <div class="signal-row action-card" data-name="Xbox Identity Provider">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">Xbox Identity Provider</span>
+                    <span class="row-sub" data-i18n="descXboxIdentity"></span>
+                  </div>
+                  <div class="progress-bar hidden"><div class="progress-fill"></div></div>
+                </div>
+                <button type="button" class="pkg-state-btn" data-install="xboxidentity" data-state="install">Instalar</button>
               </div>
-              <div class="progress-bar hidden"><div class="progress-fill"></div></div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-install="java" data-i18n="install">Instalar</button>
+
+              <div class="signal-row action-card" data-name="Xbox Devices">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">Xbox Devices</span>
+                    <span class="row-sub" data-i18n="descXboxDevices"></span>
+                  </div>
+                  <div class="progress-bar hidden"><div class="progress-fill"></div></div>
+                </div>
+                <button type="button" class="pkg-state-btn" data-install="xboxdevices" data-state="install">Instalar</button>
+              </div>
             </div>
           </div>
         </div>
 
-        <h3 class="section-title" data-i18n="sectionMicrosoftStore">Aplicativos da Microsoft Store</h3>
-        <div class="action-list" data-list="runtimes-msstore">
-          <div class="action-card" data-name="Xbox Installer Gaming App">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>Xbox Installer Gaming App</h4>
-                <p data-i18n="descXbox"></p>
-              </div>
-              <div class="progress-bar hidden"><div class="progress-fill"></div></div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-install="xbox" data-i18n="install">Instalar</button>
-            </div>
+        <div class="log-section">
+          <div class="log-header">
+            <h3 class="col-heading" style="margin: 0;" data-i18n="logs">Logs</h3>
+            <button type="button" class="clear-log-btn" data-clear="runtimes-log" data-i18n="clearLogs">Limpar Logs</button>
           </div>
-          <div class="action-card" data-name="Gaming Services">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>Gaming Services</h4>
-                <p data-i18n="descGamingServices"></p>
-              </div>
-              <div class="progress-bar hidden"><div class="progress-fill"></div></div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-install="gamingservices" data-i18n="install">Instalar</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="Game Bar">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>Game Bar</h4>
-                <p data-i18n="descGameBar"></p>
-              </div>
-              <div class="progress-bar hidden"><div class="progress-fill"></div></div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-install="gamebar" data-i18n="install">Instalar</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="Xbox Game Bar Plugin">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>Xbox Game Bar Plugin</h4>
-                <p data-i18n="descGameBarPlugin"></p>
-              </div>
-              <div class="progress-bar hidden"><div class="progress-fill"></div></div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-install="gamebarplugin" data-i18n="install">Instalar</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="Xbox TCUI">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>Xbox TCUI</h4>
-                <p data-i18n="descXboxTcui"></p>
-              </div>
-              <div class="progress-bar hidden"><div class="progress-fill"></div></div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-install="xboxtcui" data-i18n="install">Instalar</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="Xbox Identity Provider">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>Xbox Identity Provider</h4>
-                <p data-i18n="descXboxIdentity"></p>
-              </div>
-              <div class="progress-bar hidden"><div class="progress-fill"></div></div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-install="xboxidentity" data-i18n="install">Instalar</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="Xbox Devices">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>Xbox Devices</h4>
-                <p data-i18n="descXboxDevices"></p>
-              </div>
-              <div class="progress-bar hidden"><div class="progress-fill"></div></div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-install="xboxdevices" data-i18n="install">Instalar</button>
-            </div>
-          </div>
+          <div id="runtimes-log" class="log"></div>
         </div>
-
-        <div class="log-header">
-          <h3 class="section-title" style="margin: 0;" data-i18n="logs">Logs</h3>
-          <button class="clear-log-btn" data-clear="runtimes-log" data-i18n="clearLogs">Limpar Logs</button>
-        </div>
-        <div id="runtimes-log" class="log"></div>
       </section>
 
-      <section class="tab" id="tab-drivers">
-        <div class="gpu-detected-box">
-          <div>
+      <section class="tab tab-inner" id="tab-drivers">
+        <div class="horizon-strip drivers-gpu-strip">
+          <div class="horizon-gpu">
             <span data-i18n="yourGpu">Sua placa</span>
             <strong id="gpu-name">-</strong>
           </div>
           <div class="gpu-tags" id="gpu-tags"></div>
         </div>
 
-        <div class="tab-toolbar">
+        <div class="tab-toolbar" style="margin-top: 20px;">
           <input type="text" class="search-input" data-search="drivers" data-i18n-ph="searchPlaceholder" placeholder="Buscar..." />
         </div>
 
-        <div class="action-list" data-list="drivers">
-          <div class="action-card" data-name="AMD Radeon" data-vendor="amd">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>AMD Radeon</h4>
-                <p data-i18n="descAmd"></p>
+        <div class="signal-cols-2 tab-cols-2">
+          <div class="signal-col">
+            <h2 class="col-heading" data-i18n="sectionDrivers">Drivers da Placa de Vídeo</h2>
+            <div class="action-list signal-list" data-list="drivers">
+              <div class="signal-row action-card" data-name="AMD Radeon" data-vendor="amd">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">AMD Radeon</span>
+                    <span class="row-sub" data-i18n="descAmd"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action accent" data-url="https://www.amd.com/pt/support/download/drivers.html"><span data-i18n="openSite">Abrir site</span> →</button>
               </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-url="https://www.amd.com/pt/support/download/drivers.html" data-i18n="openSite">Abrir site</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="NVIDIA GeForce" data-vendor="nvidia">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>NVIDIA GeForce</h4>
-                <p data-i18n="descNvidia"></p>
-              </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-url="https://www.nvidia.com/pt-br/geforce/drivers/" data-i18n="openSite">Abrir site</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="Intel Graphics" data-vendor="intel">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>Intel Graphics</h4>
-                <p data-i18n="descIntel"></p>
-              </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-url="https://www.intel.com.br/content/www/br/pt/download-center/home.html" data-i18n="openSite">Abrir site</button>
-            </div>
-          </div>
-        </div>
 
-        <h3 class="section-title" data-i18n="sectionDriversHelp">Problemas com os Drivers?</h3>
-        <div class="action-list" data-list="drivers-help">
-          <div class="action-card" data-name="Display Driver Uninstaller (DDU)">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>Display Driver Uninstaller (DDU)</h4>
-                <p data-i18n="descDdu"></p>
+              <div class="signal-row action-card" data-name="NVIDIA GeForce" data-vendor="nvidia">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">NVIDIA GeForce</span>
+                    <span class="row-sub" data-i18n="descNvidia"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action accent" data-url="https://www.nvidia.com/pt-br/geforce/drivers/"><span data-i18n="openSite">Abrir site</span> →</button>
+              </div>
+
+              <div class="signal-row action-card" data-name="Intel Graphics" data-vendor="intel">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">Intel Graphics</span>
+                    <span class="row-sub" data-i18n="descIntel"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action accent" data-url="https://www.intel.com.br/content/www/br/pt/download-center/home.html"><span data-i18n="openSite">Abrir site</span> →</button>
               </div>
             </div>
-            <div class="action-actions">
-              <button class="action-btn" data-url="https://www.guru3d.com/download/display-driver-uninstaller-download" data-i18n="openSite">Abrir site</button>
+          </div>
+
+          <div class="signal-col">
+            <h2 class="col-heading" data-i18n="sectionDriversHelp">Problemas com os Drivers?</h2>
+            <div class="action-list signal-list" data-list="drivers-help">
+              <div class="signal-row action-card signal-row-block" data-name="Display Driver Uninstaller (DDU)">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">Display Driver Uninstaller (DDU)</span>
+                    <span class="row-sub" data-i18n="descDdu"></span>
+                  </div>
+                </div>
+                <div class="row-footer-cta">
+                  <button type="button" class="text-action accent" data-url="https://www.guru3d.com/download/display-driver-uninstaller-download"><span data-i18n="openSite">Abrir site</span> →</button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
       </section>
 
-      <section class="tab" id="tab-maintenance">
+      <section class="tab tab-inner" id="tab-maintenance">
         <div class="tab-toolbar">
           <input type="text" class="search-input" data-search="maintenance" data-i18n-ph="searchPlaceholder" placeholder="Buscar..." />
         </div>
 
-        <h3 class="section-title" data-i18n="sectionMaintenanceRun">Execução de Comandos</h3>
-        <div class="action-list" data-list="maintenance-run">
-          <div class="action-card" data-name="sfc /scannow">
-            <div class="action-info">
-              <div class="action-text">
-                <h4 data-i18n="titleSfc">Verificar arquivos do sistema (sfc /scannow)</h4>
-                <p data-i18n="descSfc"></p>
+        <div class="signal-cols-2 tab-cols-2">
+          <div class="signal-col">
+            <h2 class="col-heading" data-i18n="sectionMaintenanceRun">Execução de Comandos</h2>
+            <div class="action-list signal-list" data-list="maintenance-run">
+              <div class="signal-row action-card" data-name="sfc /scannow">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title" data-i18n="titleSfc">Verificar arquivos do sistema (sfc /scannow)</span>
+                    <span class="row-sub" data-i18n="descSfc"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action accent" data-task="sfc" data-i18n="run">Executar</button>
+              </div>
+
+              <div class="signal-row action-card" data-name="DISM /RestoreHealth">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title" data-i18n="titleDism">Reparar imagem do Windows (DISM /RestoreHealth)</span>
+                    <span class="row-sub" data-i18n="descDism"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action accent" data-task="dism" data-i18n="run">Executar</button>
+              </div>
+
+              <div class="signal-row action-card" data-name="ipconfig /flushdns">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title" data-i18n="titleFlushdns">Limpar cache de DNS (ipconfig /flushdns)</span>
+                    <span class="row-sub" data-i18n="descFlushdns"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action accent" data-task="flushdns" data-i18n="run">Executar</button>
               </div>
             </div>
-            <div class="action-actions">
-              <button class="action-btn" data-task="sfc" data-i18n="run">Executar</button>
+
+            <h2 class="col-heading" style="margin-top: 24px;" data-i18n="sectionMaintenanceGuide">Orientações para o usuário</h2>
+            <div class="action-list signal-list" data-list="maintenance-guide">
+              <div class="signal-row action-card" data-name="chkdsk /f /r">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title" data-i18n="titleChkdsk">Verificar e reparar disco (chkdsk /f /r)</span>
+                    <span class="row-sub" data-i18n="descChkdsk"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action" data-tutorial="chkdsk" data-i18n="viewTutorial">Ver tutorial</button>
+              </div>
+
+              <div class="signal-row action-card" data-name="chkdsk /scan">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title" data-i18n="titleChkdskScan">Verificação rápida do disco (chkdsk /scan)</span>
+                    <span class="row-sub" data-i18n="descChkdskScan"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action" data-tutorial="chkdsk-scan" data-i18n="viewTutorial">Ver tutorial</button>
+              </div>
             </div>
           </div>
-          <div class="action-card" data-name="DISM /RestoreHealth">
-            <div class="action-info">
-              <div class="action-text">
-                <h4 data-i18n="titleDism">Reparar imagem do Windows (DISM /RestoreHealth)</h4>
-                <p data-i18n="descDism"></p>
+
+          <div class="signal-col">
+            <h2 class="col-heading" data-i18n="sectionMaintenanceOptimize">Otimização</h2>
+            <div class="action-list signal-list" data-list="maintenance-optimize">
+              <div class="signal-row action-card" data-name="powerplan">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title" data-i18n="titlePowerPlan">Plano de energia do windows</span>
+                    <span class="row-sub" data-i18n="descPowerPlan"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action accent" id="powerplan-btn" data-powerplan="high" data-i18n="powerPlanHighActive">Modo Alto Desempenho Ativado</button>
               </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-task="dism" data-i18n="run">Executar</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="ipconfig /flushdns">
-            <div class="action-info">
-              <div class="action-text">
-                <h4 data-i18n="titleFlushdns">Limpar cache de DNS (ipconfig /flushdns)</h4>
-                <p data-i18n="descFlushdns"></p>
+
+              <div class="signal-row action-card" data-name="visualfx">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title" data-i18n="titleVisualFx">Efeitos visuais do windows</span>
+                    <span class="row-sub" data-i18n="descVisualFx"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action accent" id="visualfx-btn" data-visualfx="performance" data-i18n="visualFxPerformanceActive">Modo Desempenho Ativado</button>
               </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-task="flushdns" data-i18n="run">Executar</button>
+
+              <div class="signal-row action-card" data-name="cleantemp">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title" data-i18n="titleCleanTemp">Limpar arquivos temporários</span>
+                    <span class="row-sub" data-i18n="descCleanTemp"></span>
+                  </div>
+                </div>
+                <button type="button" class="btn-primary btn-compact" id="cleantemp-btn" data-i18n="cleanTempBtn">Limpar</button>
+              </div>
             </div>
           </div>
         </div>
 
-        <h3 class="section-title" data-i18n="sectionMaintenanceGuide">Orientações para o usuário</h3>
-        <div class="action-list" data-list="maintenance-guide">
-          <div class="action-card" data-name="chkdsk /f /r">
-            <div class="action-info">
-              <div class="action-text">
-                <h4 data-i18n="titleChkdsk">Verificar e reparar disco (chkdsk /f /r)</h4>
-                <p data-i18n="descChkdsk"></p>
-              </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-tutorial="chkdsk" data-i18n="viewTutorial">Ver tutorial</button>
-            </div>
+        <div class="log-section">
+          <div class="log-header">
+            <h3 class="col-heading" style="margin: 0;" data-i18n="logs">Logs</h3>
+            <button type="button" class="clear-log-btn" data-clear="maintenance-log" data-i18n="clearLogs">Limpar Logs</button>
           </div>
-          <div class="action-card" data-name="chkdsk /scan">
-            <div class="action-info">
-              <div class="action-text">
-                <h4 data-i18n="titleChkdskScan">Verificação rápida do disco (chkdsk /scan)</h4>
-                <p data-i18n="descChkdskScan"></p>
-              </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-tutorial="chkdsk-scan" data-i18n="viewTutorial">Ver tutorial</button>
-            </div>
-          </div>
+          <div id="maintenance-log" class="log"></div>
         </div>
-
-        <h3 class="section-title" data-i18n="sectionMaintenanceOptimize">Otimização</h3>
-        <div class="action-list" data-list="maintenance-optimize">
-          <div class="action-card" data-name="powerplan">
-            <div class="action-info">
-              <div class="action-text">
-                <h4 data-i18n="titlePowerPlan">Plano de energia do windows</h4>
-                <p data-i18n="descPowerPlan"></p>
-              </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" id="powerplan-btn" data-powerplan="high" data-i18n="powerPlanHighActive">Modo Alto Desempenho Ativado</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="visualfx">
-            <div class="action-info">
-              <div class="action-text">
-                <h4 data-i18n="titleVisualFx">Efeitos visuais do windows</h4>
-                <p data-i18n="descVisualFx"></p>
-              </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" id="visualfx-btn" data-visualfx="performance" data-i18n="visualFxPerformanceActive">Modo Desempenho Ativado</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="cleantemp">
-            <div class="action-info">
-              <div class="action-text">
-                <h4 data-i18n="titleCleanTemp">Limpar arquivos temporários</h4>
-                <p data-i18n="descCleanTemp"></p>
-              </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn accent-btn" id="cleantemp-btn" data-i18n="cleanTempBtn">Limpar</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="log-header">
-          <h3 class="section-title" style="margin: 0;" data-i18n="logs">Logs</h3>
-          <button class="clear-log-btn" data-clear="maintenance-log" data-i18n="clearLogs">Limpar Logs</button>
-        </div>
-        <div id="maintenance-log" class="log"></div>
       </section>
 
-      <section class="tab" id="tab-recommended">
+      <section class="tab tab-inner" id="tab-recommended">
         <div class="tab-toolbar">
           <input type="text" class="search-input" data-search="recommended" data-i18n-ph="searchPlaceholder" placeholder="Buscar..." />
         </div>
 
-        <h3 class="section-title" data-i18n="sectionUtilities">Utilitários</h3>
-        <div class="action-list" data-list="recommended-utilities">
-          <div class="action-card" data-name="Revo Uninstaller">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>Revo Uninstaller</h4>
-                <p data-i18n="descRevo"></p>
+        <div class="signal-cols-2 tab-cols-2">
+          <div class="signal-col">
+            <h2 class="col-heading" data-i18n="sectionUtilities">Utilitários</h2>
+            <div class="action-list signal-list" data-list="recommended-utilities">
+              <div class="signal-row action-card" data-name="Revo Uninstaller">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">Revo Uninstaller</span>
+                    <span class="row-sub" data-i18n="descRevo"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action accent" data-url="https://www.revouninstaller.com/revo-uninstaller-free-download/"><span data-i18n="openSite">Abrir site</span> →</button>
               </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-url="https://www.revouninstaller.com/revo-uninstaller-free-download/" data-i18n="openSite">Abrir site</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="TreeSize">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>TreeSize</h4>
-                <p data-i18n="descTreesize"></p>
-              </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-url="https://www.jam-software.com/treesize_free" data-i18n="openSite">Abrir site</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="7-Zip">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>7-Zip</h4>
-                <p data-i18n="desc7zip"></p>
-              </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-url="https://www.7-zip.org/download.html" data-i18n="openSite">Abrir site</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="WinRAR">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>WinRAR</h4>
-                <p data-i18n="descWinrar"></p>
-              </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-url="https://www.win-rar.com/download.html" data-i18n="openSite">Abrir site</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="VLC Media Player">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>VLC Media Player</h4>
-                <p data-i18n="descVlc"></p>
-              </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-url="https://www.videolan.org/vlc/download-windows.html" data-i18n="openSite">Abrir site</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="Free Download Manager">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>Free Download Manager</h4>
-                <p data-i18n="descFdm"></p>
-              </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-url="https://www.freedownloadmanager.org/pt/download.htm#windows" data-i18n="openSite">Abrir site</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="qBittorrent">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>qBittorrent</h4>
-                <p data-i18n="descQbit"></p>
-              </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-url="https://www.qbittorrent.org/download" data-i18n="openSite">Abrir site</button>
-            </div>
-          </div>
-        </div>
 
-        <h3 class="section-title" data-i18n="sectionForGames">Para Games</h3>
-        <div class="action-list" data-list="recommended-games">
-          <div class="action-card" data-name="Steam">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>Steam</h4>
-                <p data-i18n="descSteam"></p>
+              <div class="signal-row action-card" data-name="TreeSize">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">TreeSize</span>
+                    <span class="row-sub" data-i18n="descTreesize"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action accent" data-url="https://www.jam-software.com/treesize_free"><span data-i18n="openSite">Abrir site</span> →</button>
               </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-url="https://store.steampowered.com/about/" data-i18n="openSite">Abrir site</button>
+
+              <div class="signal-row action-card" data-name="7-Zip">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">7-Zip</span>
+                    <span class="row-sub" data-i18n="desc7zip"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action accent" data-url="https://www.7-zip.org/download.html"><span data-i18n="openSite">Abrir site</span> →</button>
+              </div>
+
+              <div class="signal-row action-card" data-name="WinRAR">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">WinRAR</span>
+                    <span class="row-sub" data-i18n="descWinrar"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action accent" data-url="https://www.win-rar.com/download.html"><span data-i18n="openSite">Abrir site</span> →</button>
+              </div>
+
+              <div class="signal-row action-card" data-name="VLC Media Player">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">VLC Media Player</span>
+                    <span class="row-sub" data-i18n="descVlc"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action accent" data-url="https://www.videolan.org/vlc/download-windows.html"><span data-i18n="openSite">Abrir site</span> →</button>
+              </div>
+
+              <div class="signal-row action-card" data-name="Free Download Manager">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">Free Download Manager</span>
+                    <span class="row-sub" data-i18n="descFdm"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action accent" data-url="https://www.freedownloadmanager.org/pt/download.htm#windows"><span data-i18n="openSite">Abrir site</span> →</button>
+              </div>
+
+              <div class="signal-row action-card" data-name="qBittorrent">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">qBittorrent</span>
+                    <span class="row-sub" data-i18n="descQbit"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action accent" data-url="https://www.qbittorrent.org/download"><span data-i18n="openSite">Abrir site</span> →</button>
+              </div>
             </div>
           </div>
-          <div class="action-card" data-name="WARP 1.1.1.1">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>WARP 1.1.1.1</h4>
-                <p data-i18n="descWarp"></p>
+
+          <div class="signal-col">
+            <h2 class="col-heading" data-i18n="sectionForGames">Para Games</h2>
+            <div class="action-list signal-list" data-list="recommended-games">
+              <div class="signal-row action-card" data-name="Steam">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">Steam</span>
+                    <span class="row-sub" data-i18n="descSteam"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action accent" data-url="https://store.steampowered.com/about/"><span data-i18n="openSite">Abrir site</span> →</button>
               </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-url="https://1.1.1.1/" data-i18n="openSite">Abrir site</button>
-            </div>
-          </div>
-          <div class="action-card" data-name="Radmin VPN">
-            <div class="action-info">
-              <div class="action-text">
-                <h4>Radmin VPN</h4>
-                <p data-i18n="descRadmin"></p>
+
+              <div class="signal-row action-card" data-name="WARP 1.1.1.1">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">WARP 1.1.1.1</span>
+                    <span class="row-sub" data-i18n="descWarp"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action accent" data-url="https://1.1.1.1/"><span data-i18n="openSite">Abrir site</span> →</button>
               </div>
-            </div>
-            <div class="action-actions">
-              <button class="action-btn" data-url="https://www.radmin-vpn.com/br/" data-i18n="openSite">Abrir site</button>
+
+              <div class="signal-row action-card" data-name="Radmin VPN">
+                <div class="row-main">
+                  <div class="row-text">
+                    <span class="row-title">Radmin VPN</span>
+                    <span class="row-sub" data-i18n="descRadmin"></span>
+                  </div>
+                </div>
+                <button type="button" class="text-action accent" data-url="https://www.radmin-vpn.com/br/"><span data-i18n="openSite">Abrir site</span> →</button>
+              </div>
             </div>
           </div>
         </div>
       </section>
 
-      <section class="tab" id="tab-backups">
-        <div class="backup-card">
-          <h3 data-i18n="backupTitle">Criar ponto de restauração</h3>
-          <p data-i18n="backupDesc">Cria um ponto de restauração do Windows antes de fazer alterações no sistema. Assim você pode voltar tudo ao normal se algo der errado.</p>
+      <section class="tab tab-inner" id="tab-backups">
+        <div class="backup-panel">
+          <div class="backup-copy">
+            <h2 data-i18n="backupTitle">Criar ponto de restauração</h2>
+            <p data-i18n="backupDesc">Cria um ponto de restauração do Windows antes de fazer alterações no sistema. Assim você pode voltar tudo ao normal se algo der errado.</p>
+          </div>
           <div class="backup-actions">
-            <button class="action-btn accent-btn" id="create-restore-btn" data-i18n="backupCreateBtn">Criar ponto de restauração</button>
-            <button class="secondary-btn" id="open-restore-btn" data-i18n="backupOpenBtn">Abrir Restauração do Sistema</button>
+            <button type="button" class="btn-primary" id="create-restore-btn" data-i18n="backupCreateBtn">Criar ponto de restauração</button>
+            <button type="button" class="secondary-btn" id="open-restore-btn" data-i18n="backupOpenBtn">Abrir Restauração do Sistema</button>
           </div>
         </div>
-        <div class="log-header">
-          <h3 class="section-title" style="margin: 0;" data-i18n="logs">Logs</h3>
-          <button class="clear-log-btn" data-clear="backup-log" data-i18n="clearLogs">Limpar Logs</button>
+
+        <div class="log-section">
+          <div class="log-header">
+            <h3 class="col-heading" style="margin: 0;" data-i18n="logs">Logs</h3>
+            <button type="button" class="clear-log-btn" data-clear="backup-log" data-i18n="clearLogs">Limpar Logs</button>
+          </div>
+          <div id="backup-log" class="log"></div>
         </div>
-        <div id="backup-log" class="log"></div>
       </section>
     </main>
   </div>
@@ -647,11 +684,11 @@
     <div class="modal-card">
       <div class="modal-header">
         <h3 id="tutorial-title">Tutorial</h3>
-        <button class="modal-close" id="tutorial-close-x" aria-label="Close">×</button>
+        <button type="button" class="modal-close" id="tutorial-close-x" aria-label="Close">×</button>
       </div>
       <div class="modal-body" id="tutorial-body"></div>
       <div class="modal-footer">
-        <button class="action-btn accent-btn" id="tutorial-close-btn" data-i18n="closeTutorial">Fechar tutorial</button>
+        <button type="button" class="btn-primary btn-compact" id="tutorial-close-btn" data-i18n="closeTutorial">Fechar tutorial</button>
       </div>
     </div>
   </div>
@@ -660,7 +697,7 @@
     <div class="modal-card guide-modal-card">
       <div class="modal-header">
         <h3 id="guide-title">Guia rápido</h3>
-        <button class="modal-close" id="guide-close-x" aria-label="Close">×</button>
+        <button type="button" class="modal-close" id="guide-close-x" aria-label="Close">×</button>
       </div>
       <div class="modal-body">
         <div class="guide-step-count" id="guide-step-count">1 / 4</div>
@@ -673,8 +710,8 @@
         </div>
       </div>
       <div class="modal-footer guide-footer">
-        <button class="secondary-btn" id="guide-back-btn" data-i18n="guideBackBtn">Voltar</button>
-        <button class="action-btn accent-btn" id="guide-next-btn" data-i18n="guideNextBtn">Prosseguir</button>
+        <button type="button" class="secondary-btn" id="guide-back-btn" data-i18n="guideBackBtn">Voltar</button>
+        <button type="button" class="btn-primary btn-compact" id="guide-next-btn" data-i18n="guideNextBtn">Prosseguir</button>
       </div>
     </div>
   </div>

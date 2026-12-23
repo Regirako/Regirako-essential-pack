@@ -68,6 +68,7 @@ pub const INIT_SCRIPT: &str = r#"
     setVisualEffects: (mode) => invoke('set-visual-effects', mode),
     cleanTempFiles: () => invoke('clean-temp-files'),
     detectGpu: () => invoke('detect-gpu'),
+    checkPackagesStatus: () => invoke('check-packages-status'),
     createRestorePoint: (description) => invoke('create-restore-point', description),
     openRestoreTool: () => invoke('open-restore-tool'),
     notify: (payload) => invoke('notify', payload),
@@ -183,6 +184,9 @@ pub fn handle_ipc_message(raw_body: &str, proxy: EventLoopProxy<AppEvent>) {
         }
         "detect-gpu" => {
             send_reply(&proxy, id, system::detect_gpu());
+        }
+        "check-packages-status" => {
+            send_reply(&proxy, id, installers::check_packages_status());
         }
         "get-power-plan" => {
             send_reply(&proxy, id, system::get_power_plan());

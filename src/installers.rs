@@ -6,7 +6,9 @@ use regex::Regex;
 use reqwest::blocking::Client;
 use reqwest::header::{ACCEPT, ACCEPT_LANGUAGE, CONTENT_LENGTH, CONTENT_TYPE, ORIGIN, REFERER, USER_AGENT};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
+use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
+use winreg::RegKey;
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Write};
 use std::os::windows::process::CommandExt;
@@ -492,45 +494,23 @@ fn get_xna_url(client: &Client, send: &dyn Fn(&str, &str, Option<&str>)) -> Resu
     ))
 }
 
-fn get_dotnet_sdk_url(
-    client: &Client,
-    send: &dyn Fn(&str, &str, Option<&str>),
-) -> Result<(String, String), String> {
-    send(
-        &i18n_msg(
-            "logDotnetSearching",
-            json!({}),
-            "Consultando a página oficial do .NET 10.0...",
-        ),
-        "info",
-        None,
-    );
-    let html = http_get_html(client, "https://dotnet.microsoft.com/pt-br/download/dotnet/10.0")?;
-
+fn parse_dotnet_sdk_versions(html: &str) -> Vec<String> {
     let sdk_rx = Regex::new(r"(?i)sdk-(10\.\d+\.\d+)-windows-x64-installer").unwrap();
     let fallback_rx =
         Regex::new(r"(?i)/download/dotnet/thank-you/sdk-([\d.]+)-windows-x64-installer").unwrap();
 
     let mut versions_set: BTreeSet<String> = BTreeSet::new();
-    for cap in sdk_rx.captures_iter(&html) {
+    for cap in sdk_rx.captures_iter(html) {
         if let Some(m) = cap.get(1) {
             versions_set.insert(m.as_str().to_string());
         }
     }
     if versions_set.is_empty() {
-        for cap in fallback_rx.captures_iter(&html) {
+        for cap in fallback_rx.captures_iter(html) {
             if let Some(m) = cap.get(1) {
                 versions_set.insert(m.as_str().to_string());
             }
         }
-    }
-
-    if versions_set.is_empty() {
-        return Err(i18n_msg(
-            "logDotnetVersionNotFound",
-            json!({}),
-            "Não foi possível localizar a versão atual do .NET 10.0 SDK na página oficial.",
-        ));
     }
 
     let mut versions: Vec<String> = versions_set.into_iter().collect();
@@ -545,6 +525,32 @@ fn get_dotnet_sdk_url(
         };
         parse(b).cmp(&parse(a))
     });
+    versions
+}
+
+fn get_dotnet_sdk_url(
+    client: &Client,
+    send: &dyn Fn(&str, &str, Option<&str>),
+) -> Result<(String, String), String> {
+    send(
+        &i18n_msg(
+            "logDotnetSearching",
+            json!({}),
+            "Consultando a página oficial do .NET 10.0...",
+        ),
+        "info",
+        None,
+    );
+    let html = http_get_html(client, "https://dotnet.microsoft.com/pt-br/download/dotnet/10.0")?;
+    let versions = parse_dotnet_sdk_versions(&html);
+
+    if versions.is_empty() {
+        return Err(i18n_msg(
+            "logDotnetVersionNotFound",
+            json!({}),
+            "Não foi possível localizar a versão atual do .NET 10.0 SDK na página oficial.",
+        ));
+    }
 
     for v in versions {
         let cdn_url =
@@ -1692,7 +1698,7 @@ where
                         json!({}),
                         "Extração concluída com sucesso.",
                     ),
-                    "success",
+                    "info",
                     None,
                 );
 
@@ -1776,7 +1782,7 @@ where
                         json!({ "file": "OpenAL32.dll" }),
                         "OpenAL32.dll instalada em System32.",
                     ),
-                    "success",
+                    "info",
                     None,
                 );
 
@@ -1790,7 +1796,7 @@ where
                                         json!({ "file": extra_name }),
                                         &format!("{extra_name} instalada em System32."),
                                     ),
-                                    "success",
+                                    "info",
                                     None,
                                 ),
                                 Err(e) => {
@@ -1823,7 +1829,7 @@ where
                                         json!({ "file": dll32_name }),
                                         &format!("{dll32_name} (x86) instalada em SysWOW64."),
                                     ),
-                                    "success",
+                                    "info",
                                     None,
                                 );
                             }
@@ -2264,6 +2270,252 @@ where
     }
 }
 
+fn parse_dotted_ver(s: &str) -> (u32, u32, u32) {
+    let mut it = s.split('.').filter_map(|p| p.parse::<u32>().ok());
+    (
+        it.next().unwrap_or(0),
+        it.next().unwrap_or(0),
+        it.next().unwrap_or(0),
+    )
+}
+
+fn read_vc_runtime_ver(hklm: &RegKey, subkey: &str) -> Option<(u32, u32, u32)> {
+    let key = hklm.open_subkey_with_flags(subkey, KEY_READ).ok()?;
+    let installed: u32 = key.get_value("Installed").unwrap_or(0);
+    if installed != 1 {
+        return None;
+    }
+    let major: u32 = key.get_value("Major").unwrap_or(14);
+    let minor: u32 = key.get_value("Minor").unwrap_or(0);
+    let bld: u32 = key.get_value("Bld").unwrap_or(0);
+    Some((major, minor, bld))
+}
+
+fn highest_local_dotnet10_sdk() -> Option<(u32, u32, u32)> {
+    let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".to_string());
+    let sdk_dir = PathBuf::from(pf).join("dotnet").join("sdk");
+    let entries = fs::read_dir(sdk_dir).ok()?;
+    entries
+        .flatten()
+        .filter_map(|e| {
+            if !e.path().is_dir() {
+                return None;
+            }
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with("10.") {
+                let parsed = parse_dotted_ver(&name);
+                if parsed.0 == 10 {
+                    return Some(parsed);
+                }
+            }
+            None
+        })
+        .max()
+}
+
+fn has_local_java_jre() -> bool {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    for sub in [
+        r"SOFTWARE\JavaSoft\Java Runtime Environment",
+        r"SOFTWARE\JavaSoft\JRE",
+    ] {
+        if let Ok(k) = hklm.open_subkey_with_flags(sub, KEY_READ) {
+            if k.get_value::<String, _>("CurrentVersion").is_ok() {
+                return true;
+            }
+        }
+    }
+    let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".to_string());
+    if let Ok(entries) = fs::read_dir(PathBuf::from(pf).join("Java")) {
+        for e in entries.flatten() {
+            if e.path().is_dir() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn parse_vc_latest_triplet(release_body: &str) -> Option<(u32, u32, u32)> {
+    let rx = Regex::new(r"\b(14)\.(\d{2})\.(\d{5})\b").unwrap();
+    rx.captures_iter(release_body)
+        .filter_map(|cap| {
+            let maj = cap.get(1)?.as_str().parse::<u32>().ok()?;
+            let min = cap.get(2)?.as_str().parse::<u32>().ok()?;
+            let bld = cap.get(3)?.as_str().parse::<u32>().ok()?;
+            Some((maj, min, bld))
+        })
+        .max()
+}
+
+fn installed_store_app_names() -> HashSet<String> {
+    let ps_cmd = "$names = @('Microsoft.GamingApp','Microsoft.GamingServices','Microsoft.XboxGamingOverlay','Microsoft.XboxGameOverlay','Microsoft.Xbox.TCUI','Microsoft.XboxIdentityProvider','Microsoft.XboxDevices'); Get-AppxPackage | Where-Object { $names -contains $_.Name } | Select-Object -ExpandProperty Name";
+    let res = run_command_hidden(
+        "powershell.exe",
+        &["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_cmd],
+        8_000,
+    );
+    let mut set = HashSet::new();
+    if res.code == 0 {
+        for line in res.stdout.lines() {
+            let t = line.trim();
+            if !t.is_empty() {
+                set.insert(t.to_ascii_lowercase());
+            }
+        }
+    }
+    set
+}
+
+/// Checks local installation status (`installed`, `update`, or `install`) for all 14 runtime/Store packages.
+pub fn check_packages_status() -> Value {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    let system32 = PathBuf::from(&sys_root).join("System32");
+    let syswow64 = PathBuf::from(&sys_root).join("SysWOW64");
+
+    // 1. DirectX End-User Runtime (d3dx9_43 + XInput1_3)
+    let directx = if system32.join("d3dx9_43.dll").exists() && system32.join("XInput1_3.dll").exists()
+    {
+        "installed"
+    } else {
+        "install"
+    };
+
+    // 2. OpenAL 1.1
+    let openal = if system32.join("OpenAL32.dll").exists() {
+        if syswow64.exists() && !syswow64.join("OpenAL32.dll").exists() {
+            "update"
+        } else {
+            "installed"
+        }
+    } else {
+        "install"
+    };
+
+    // 3. .NET Framework 4.8.1 (Release >= 533320)
+    let netframework = match hklm
+        .open_subkey_with_flags(r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full", KEY_READ)
+        .and_then(|k| k.get_value::<u32, _>("Release"))
+    {
+        Ok(rel) if rel >= 533_320 => "installed",
+        Ok(rel) if rel >= 378_389 => "update",
+        _ => "install",
+    };
+
+    // 4. XNA Framework 4.0
+    let xna = if hklm
+        .open_subkey_with_flags(
+            r"SOFTWARE\Classes\Installer\Products\0AA7CFB2C445A3E47869763FEB56B59E",
+            KEY_READ,
+        )
+        .is_ok()
+        || hklm
+            .open_subkey_with_flags(
+                r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\{2BFC7AA0-544C-4E3A-8796-67F3BE655BE9}",
+                KEY_READ,
+            )
+            .is_ok()
+    {
+        "installed"
+    } else {
+        "install"
+    };
+
+    // 5. Java JRE
+    let java = if has_local_java_jre() {
+        "installed"
+    } else {
+        "install"
+    };
+
+    // 6. Visual C++ AIO + .NET 10 SDK (optional fast remote check with 4s timeout)
+    let vc_x64 = read_vc_runtime_ver(&hklm, r"SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64");
+    let vc_x86 = read_vc_runtime_ver(
+        &hklm,
+        r"SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x86",
+    );
+    let local_dotnet = highest_local_dotnet10_sdk();
+
+    let (remote_vc, remote_dotnet) = if vc_x64.is_some() || local_dotnet.is_some() {
+        if let Ok(fast_client) = build_http_client(4) {
+            let vc_rem = if vc_x64.is_some() {
+                http_get_github_json(
+                    &fast_client,
+                    "https://api.github.com/repos/abbodi1406/vcredist/releases/latest",
+                )
+                .ok()
+                .and_then(|j| j["body"].as_str().and_then(parse_vc_latest_triplet))
+            } else {
+                None
+            };
+            let dn_rem = if local_dotnet.is_some() {
+                http_get_html(
+                    &fast_client,
+                    "https://dotnet.microsoft.com/pt-br/download/dotnet/10.0",
+                )
+                .ok()
+                .and_then(|html| parse_dotnet_sdk_versions(&html).into_iter().next())
+                .map(|s| parse_dotted_ver(&s))
+            } else {
+                None
+            };
+            (vc_rem, dn_rem)
+        } else {
+            (None, None)
+        }
+    } else {
+        (None, None)
+    };
+
+    let vcredist = match (vc_x64, vc_x86) {
+        (None, None) => "install",
+        (Some(_), None) | (None, Some(_)) => "update",
+        (Some(x64), Some(x86)) => {
+            let min_local = x64.min(x86);
+            match remote_vc {
+                Some(rem) if rem > min_local => "update",
+                _ => "installed",
+            }
+        }
+    };
+
+    let dotnetsdk = match local_dotnet {
+        None => "install",
+        Some(loc) => match remote_dotnet {
+            Some(rem) if rem > loc => "update",
+            _ => "installed",
+        },
+    };
+
+    // 7. Store apps via single Get-AppxPackage pass
+    let store_set = installed_store_app_names();
+    let store_state = |pkg_family: &str| -> &'static str {
+        if store_set.contains(&pkg_family.to_ascii_lowercase()) {
+            "installed"
+        } else {
+            "install"
+        }
+    };
+
+    json!({
+        "directx": directx,
+        "vcredist": vcredist,
+        "netframework": netframework,
+        "dotnetsdk": dotnetsdk,
+        "xna": xna,
+        "openal": openal,
+        "java": java,
+        "xbox": store_state("Microsoft.GamingApp"),
+        "gamingservices": store_state("Microsoft.GamingServices"),
+        "gamebar": store_state("Microsoft.XboxGamingOverlay"),
+        "gamebarplugin": store_state("Microsoft.XboxGameOverlay"),
+        "xboxtcui": store_state("Microsoft.Xbox.TCUI"),
+        "xboxidentity": store_state("Microsoft.XboxIdentityProvider"),
+        "xboxdevices": store_state("Microsoft.XboxDevices"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2352,5 +2604,16 @@ mod tests {
         let extracted = extract_msi_log_error(&tmp).unwrap();
         let _ = fs::remove_file(&tmp);
         assert!(extracted.contains("Error 1316."));
+    }
+
+    #[test]
+    fn parses_vc_triplet_and_dotnet_versions() {
+        assert_eq!(parse_dotted_ver("10.0.102"), (10, 0, 102));
+        assert_eq!(
+            parse_vc_latest_triplet("Updated VC++ 2022 runtime to 14.42.34433.0"),
+            Some((14, 42, 34433))
+        );
+        let html = r#"<a href="/pt-br/download/dotnet/thank-you/sdk-10.0.101-windows-x64-installer"></a><a href="/pt-br/download/dotnet/thank-you/sdk-10.0.103-windows-x64-installer"></a>"#;
+        assert_eq!(parse_dotnet_sdk_versions(html), vec!["10.0.103", "10.0.101"]);
     }
 }

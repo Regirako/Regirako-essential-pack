@@ -1,3 +1,18 @@
+# v1.1.0 - Redesign completo Centered Signal, status de pacotes e correções
+
+## Novidades desta versão
+
+- **Redesign completo da interface (Centered Signal):** visual unificado em grafite escuro, tipografia refinada (`Space Grotesk` + `Instrument Sans`), navegação superior contínua sem barra lateral, banner cinematográfico centralizado na tela inicial, faixa única para hardware/atualizações e layout limpo em duas colunas em todo o aplicativo e modais.
+- **Detecção real de status dos pacotes (`Instalar`, `Atualizar`, `Instalado`):** ao abrir o programa, o backend verifica localmente os runtimes instalados (DirectX, Visual C++ AIO, .NET Framework 4.8.1, .NET 10.0 SDK, XNA 4.0, OpenAL 1.1, Java e aplicativos Xbox da Microsoft Store) e sinaliza automaticamente quando há atualização disponível para cada componente.
+- **Controles rápidos na tela inicial:** instalação e atualização dos principais runtimes, alternância segmentada de Plano de Energia e Efeitos Visuais, limpeza de temporários e atalhos diretos sincronizados em tempo real com as abas internas.
+- **Interface mais limpa:** remoção do aviso visual fixo de Administrador no cabeçalho, mantendo toda a elevação e verificações de permissão normalmente.
+
+## Correções de bugs
+
+- **Sincronização entre telas e notificações do OpenAL:** corrigido o disparo prematuro de conclusão durante etapas intermediárias da extração do OpenAL Soft; agora o status de pacote concluído e a notificação nativa do Windows só são emitidos após a finalização completa e ficam sincronizados entre a tela inicial e a aba *Essenciais*.
+- **Logs e estado dos botões em múltiplos idiomas:** corrigido o prefixo numérico bruto nos logs de ponto de restauração (agora exibido como `[restore]`) e garantido que botões em execução restaurem o texto no idioma ativo caso o usuário troque de idioma durante uma tarefa.
+- **Contagem exata na limpeza de temporários e atalho `Esc`:** corrigida a contagem de diretórios pai como arquivos ignorados em `clean_temp_files` e adicionado fechamento via tecla `Esc` nos modais do Guia Rápido e tutoriais.
+
 # v1.0.5 - Correções no Guia Rápido (Bug Fix)
 
 ## Correções desta versão
