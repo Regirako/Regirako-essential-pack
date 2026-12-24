@@ -43,7 +43,7 @@ body {
 /* Borderless header bleeding cleanly over Home hero, separating cleanly on inner workspace tabs */
 .top-header {
   height: 58px;
-  padding: 0 36px;
+  padding: 0 clamp(22px, 2.8vw, 48px);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -78,8 +78,8 @@ body.on-home .top-header {
 }
 
 .brand-logo {
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   object-fit: contain;
 }
 
@@ -204,19 +204,18 @@ body.on-home .top-header {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* Home Centered Signal Hero */
+/* Home Centered Signal Hero - grows dynamically in fullscreen so options anchor cleanly lower */
 .hero-video {
   position: relative;
   width: 100%;
-  height: 312px;
-  min-height: 280px;
+  flex: 1 1 300px;
+  min-height: 210px;
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 58px 36px 24px;
+  padding: 58px clamp(24px, 3vw, 48px) 22px;
   background: #0d0f12;
-  flex-shrink: 0;
 }
 
 .hero-video-bg {
@@ -225,8 +224,8 @@ body.on-home .top-header {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  opacity: 0.72;
-  filter: saturate(0.75);
+  opacity: 0.86;
+  filter: saturate(0.95) contrast(1.04);
   z-index: 0;
 }
 
@@ -235,8 +234,8 @@ body.on-home .top-header {
   inset: 0;
   z-index: 1;
   background:
-    radial-gradient(760px 320px at 50% 56%, rgba(16, 18, 21, 0.92) 0%, rgba(16, 18, 21, 0.52) 70%, rgba(16, 18, 21, 0.88) 100%),
-    linear-gradient(180deg, rgba(16, 18, 21, 0.72) 0%, transparent 28%, var(--bg) 100%);
+    radial-gradient(64% 66% at 50% 54%, rgba(16, 18, 21, 0.76) 0%, rgba(16, 18, 21, 0.34) 72%, rgba(16, 18, 21, 0.84) 100%),
+    linear-gradient(180deg, rgba(16, 18, 21, 0.65) 0%, transparent 26%, var(--bg) 100%);
   pointer-events: none;
 }
 
@@ -244,26 +243,28 @@ body.on-home .top-header {
   position: relative;
   z-index: 2;
   text-align: center;
-  max-width: 820px;
+  max-width: 1120px;
   margin: 0 auto;
 }
 
 .hero-content h1 {
   font-family: 'Space Grotesk', 'Instrument Sans', 'Segoe UI Variable Display', sans-serif;
-  font-size: clamp(28px, 3.2vw, 40px);
+  font-size: clamp(28px, 2.7vw, 44px);
   font-weight: 700;
   letter-spacing: -0.03em;
   line-height: 1.06;
   color: var(--text);
-  margin-bottom: 10px;
+  margin-bottom: 12px;
+  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.65);
 }
 
 .hero-content p {
-  font-size: 14.5px;
-  color: #c8ced6;
-  max-width: 620px;
-  margin: 0 auto 20px;
+  font-size: clamp(14px, 1.15vw, 17px);
+  color: #d6dce4;
+  max-width: 780px;
+  margin: 0 auto 22px;
   line-height: 1.5;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.75);
 }
 
 .btn-primary {
@@ -304,7 +305,7 @@ body.on-home .top-header {
 
 /* Horizon Divider Strip (GPU + App Update Status) */
 .horizon-strip {
-  padding: 11px 36px;
+  padding: 11px clamp(22px, 2.8vw, 48px);
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
   background: var(--bg-elev);
@@ -398,7 +399,7 @@ body.on-home .top-header {
 }
 
 .home-cols-2 {
-  flex: 1;
+  flex: 0 0 auto;
 }
 
 .tab-cols-2 {
@@ -406,12 +407,21 @@ body.on-home .top-header {
 }
 
 .signal-col {
-  padding: 20px 36px 22px;
+  padding: clamp(18px, 2.3vh, 28px) clamp(22px, 2.8vw, 48px) clamp(20px, 2.5vh, 30px);
   border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
   min-width: 0;
+}
+
+.home-cols-2 .signal-row {
+  padding: clamp(9px, 1.15vh, 13px) 0;
+}
+
+.home-cols-2 .col-footer-link {
+  margin-top: auto;
+  padding-top: clamp(12px, 1.8vh, 22px);
 }
 
 .tab-cols-2 .signal-col {
@@ -572,6 +582,17 @@ body.on-home .top-header {
 .pkg-state-btn[data-state="downloading"],
 .pkg-state-btn[data-state="installing"] {
   color: var(--warn);
+}
+
+.pkg-state-btn[data-state="analyzing"],
+.pkg-state-btn[data-state="analyzing"]:disabled {
+  color: var(--muted);
+  opacity: 0.92;
+  cursor: default;
+}
+
+.analyzing-pad {
+  visibility: hidden;
 }
 
 .pkg-state-btn:disabled,
@@ -1099,7 +1120,14 @@ body.on-home .top-header {
   .horizon-strip, .signal-col { padding-left: 22px; padding-right: 22px; }
   .tab-inner { padding: 20px 22px 24px; }
   .drivers-gpu-strip { margin: 0 -22px; padding: 12px 22px; }
-  .hero-video { height: 278px; }
+}
+
+@media (max-height: 730px) {
+  .hero-video { padding: 52px clamp(22px, 2.8vw, 40px) 16px; }
+  .hero-content p { margin-bottom: 14px; }
+  .signal-col { padding-top: 14px; padding-bottom: 14px; }
+  .home-cols-2 .signal-row { padding: 7px 0; }
+  .home-cols-2 .col-footer-link { padding-top: 10px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

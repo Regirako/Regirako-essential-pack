@@ -1,4 +1,4 @@
-use crate::assets::REGIRAKO_PNG;
+use crate::assets::REGIRAKO_ICON_PNG;
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -249,9 +249,9 @@ pub fn run_command_hidden(cmd: &str, args: &[&str], timeout_ms: u64) -> CmdResul
 }
 
 pub fn notify(title: Option<&str>, body: &str) -> Result<(), String> {
-    let icon_path = std::env::temp_dir().join("regirako_notify_icon.png");
+    let icon_path = std::env::temp_dir().join("regirako_notify_icon_v3.png");
     if !icon_path.exists() {
-        let _ = fs::write(&icon_path, REGIRAKO_PNG);
+        let _ = fs::write(&icon_path, REGIRAKO_ICON_PNG);
     }
 
     // Register AppUserModelID in HKCU so Windows Toast shows "Regirako: Essential Pack"

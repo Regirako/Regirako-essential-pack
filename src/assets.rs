@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use wry::http::{header::*, Request, Response, StatusCode};
 
 pub static REGIRAKO_PNG: &[u8] = include_bytes!("../assets/regirako.png");
+pub static REGIRAKO_ICON_PNG: &[u8] = include_bytes!("../assets/regirako_icon.png");
 
 const INDEX_HTML: &[u8] = include_bytes!("../renderer/index.html");
 const STYLES_CSS: &[u8] = include_bytes!("../renderer/styles.css");

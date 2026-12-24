@@ -1,3 +1,17 @@
+# v1.1.1 - Novo ícone, tela cheia dinâmica, status Analisando e correção do OpenAL
+
+## Novidades desta versão
+
+- **Novo ícone do aplicativo e logotipo interno:** novo ícone em grafite fosco com cantos arredondados estilo tile, brilho âmbar na base e abóbora ampliada/centralizada (sem texto) para maior visibilidade na Área de Trabalho e Barra de Tarefas, além de logotipo interno do cabeçalho sem borda quadrada e com aura laranja suave.
+- **Banner e colunas dinâmicos em tela cheia:** o banner hero agora expande proporcionalmente quando o programa é maximizado, posicionando as opções sem vácuo inferior e mantendo o layout compacto em janelas menores.
+- **Status animado `Analisando...` nos 4 idiomas:** durante a verificação inicial dos pacotes, todos os botões exibem a animação `Analisando` (`.`, `..`, `...`) sem deslocamento horizontal enquanto a checagem inicia em paralelo desde a abertura do aplicativo.
+- **Verificação online ampliada (Java e OpenAL):** além de Visual C++ AIO, .NET Framework 4.8.1 e .NET 10.0 SDK, o verificador agora compara também **Java (JRE)** e **OpenAL 1.1** com as versões oficiais mais recentes.
+- **Nova imagem de pré-visualização (`preview.png`):** atualizada refletindo a interface `v1.1.1`, o banner e o novo logotipo.
+
+## Correções de bugs
+
+- **OpenAL 1.1 pedindo atualização em toda abertura:** corrigido o falso aviso recorrente de atualização verificando a versão de ambas as DLLs (`System32` e `SysWOW64`) além do registro da versão instalada (`OpenALVersion`) após a conclusão da instalação.
+
 # v1.1.0 - Redesign completo Centered Signal, status de pacotes e correções
 
 ## Novidades desta versão

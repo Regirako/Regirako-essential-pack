@@ -18,7 +18,7 @@ use tao::{
 use wry::{WebContext, WebViewBuilder, WebViewBuilderExtWindows};
 
 fn load_window_icon() -> Option<Icon> {
-    let mut decoder = png::Decoder::new(Cursor::new(assets::REGIRAKO_PNG));
+    let mut decoder = png::Decoder::new(Cursor::new(assets::REGIRAKO_ICON_PNG));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
     let mut reader = decoder.read_info().ok()?;
     let mut buf = vec![0; reader.output_buffer_size()?];

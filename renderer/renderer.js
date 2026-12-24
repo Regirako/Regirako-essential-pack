@@ -15,6 +15,9 @@ let updateStageState = null; // null | { stage: 'downloading'|'applying'|'error'
 
 const packageStatuses = {}; // pkg -> 'install' | 'update' | 'installed'
 const activePkgUiState = {}; // pkg -> 'idle' | 'downloading' | 'installing' | 'done'
+let isAnalyzingPackages = true;
+let analyzingDotsStep = 0;
+let analyzingTimer = null;
 
 function t(key, vars = {}) {
   let str =
@@ -87,6 +90,48 @@ function labelForPkgState(state) {
   return t('install');
 }
 
+function renderAnalyzingLabel(btn) {
+  const base = t('pkgStatusAnalyzing');
+  const dotsCount = analyzingDotsStep % 4;
+  const padSpan = document.createElement('span');
+  padSpan.className = 'analyzing-pad';
+  padSpan.setAttribute('aria-hidden', 'true');
+  padSpan.textContent = '.'.repeat(3 - dotsCount);
+  btn.replaceChildren(
+    document.createTextNode(`${base}${'.'.repeat(dotsCount)}`),
+    padSpan
+  );
+}
+
+function startAnalyzingAnimation() {
+  stopAnalyzingAnimation();
+  const prefersReduced =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  analyzingDotsStep = prefersReduced ? 3 : 0;
+  refreshAllPackageButtons();
+  if (prefersReduced) return;
+  analyzingTimer = setInterval(() => {
+    if (!isAnalyzingPackages) {
+      stopAnalyzingAnimation();
+      return;
+    }
+    analyzingDotsStep = (analyzingDotsStep + 1) % 4;
+    document.querySelectorAll('[data-install]').forEach((btn) => {
+      if (btn.dataset.state === 'analyzing') {
+        renderAnalyzingLabel(btn);
+      }
+    });
+  }, 380);
+}
+
+function stopAnalyzingAnimation() {
+  if (analyzingTimer) {
+    clearInterval(analyzingTimer);
+    analyzingTimer = null;
+  }
+}
+
 function syncInstallButton(btn, pkg) {
   const uiState = activePkgUiState[pkg] || 'idle';
   const row = btn.closest('.action-card');
@@ -98,6 +143,11 @@ function syncInstallButton(btn, pkg) {
     btn.textContent = t('installing');
     btn.disabled = true;
     if (progressBar) progressBar.classList.remove('hidden');
+  } else if (isAnalyzingPackages && !packageStatuses[pkg]) {
+    btn.dataset.state = 'analyzing';
+    renderAnalyzingLabel(btn);
+    btn.disabled = true;
+    if (progressBar) progressBar.classList.add('hidden');
   } else {
     const pkgState = packageStatuses[pkg] || 'install';
     btn.dataset.state = pkgState;
@@ -381,7 +431,16 @@ function setGlobalInstallLock(locked) {
   ];
   selectors.forEach((sel) => {
     document.querySelectorAll(sel).forEach((btn) => {
-      btn.disabled = locked;
+      if (
+        !locked &&
+        btn.dataset?.install &&
+        isAnalyzingPackages &&
+        btn.dataset.state === 'analyzing'
+      ) {
+        btn.disabled = true;
+      } else {
+        btn.disabled = locked;
+      }
     });
   });
 }
@@ -414,7 +473,7 @@ function appendInstallNotice(containerId, extraText) {
 
 document.querySelectorAll('[data-install]').forEach((btn) => {
   btn.addEventListener('click', async () => {
-    if (isInstalling) return;
+    if (isInstalling || isAnalyzingPackages || btn.dataset.state === 'analyzing') return;
     const pkg = btn.dataset.install;
     notifiedPackages.delete(pkg);
     try {
@@ -1011,22 +1070,40 @@ function updateConfetti() {
 }
 
 async function hydratePackagesStatus() {
-  if (typeof window.api.checkPackagesStatus !== 'function') return;
+  if (typeof window.api.checkPackagesStatus !== 'function') {
+    isAnalyzingPackages = false;
+    stopAnalyzingAnimation();
+    refreshAllPackageButtons();
+    return;
+  }
   try {
     const statuses = await window.api.checkPackagesStatus();
-    if (!statuses || typeof statuses !== 'object') return;
-    Object.keys(statuses).forEach((pkg) => {
-      const val = statuses[pkg];
-      if (val === 'installed' || val === 'update' || val === 'install') {
-        packageStatuses[pkg] = val;
-      }
-    });
+    if (statuses && typeof statuses === 'object') {
+      Object.keys(statuses).forEach((pkg) => {
+        const val = statuses[pkg];
+        if (val === 'installed' || val === 'update' || val === 'install') {
+          packageStatuses[pkg] = val;
+        }
+      });
+    }
+  } catch (_) {
+  } finally {
+    isAnalyzingPackages = false;
+    stopAnalyzingAnimation();
     refreshAllPackageButtons();
-  } catch (_) {}
+  }
 }
 
 async function init() {
+  isAnalyzingPackages = true;
   applyLang('pt');
+  startAnalyzingAnimation();
+  sortAllLists();
+  refreshLogPlaceholders();
+
+  // Start local optimization and package status probes immediately instead of queuing behind GitHub checkUpdate
+  loadOptimizeState();
+  hydratePackagesStatus();
 
   currentAppVersion = await window.api.getVersion();
   document.getElementById('current-version').textContent = `v${currentAppVersion}`;
@@ -1102,11 +1179,6 @@ async function init() {
       });
     }
   } catch (_) {}
-
-  sortAllLists();
-  refreshLogPlaceholders();
-  loadOptimizeState();
-  hydratePackagesStatus();
 }
 
 init();

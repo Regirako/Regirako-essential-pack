@@ -1837,6 +1837,15 @@ where
                     }
                 }
 
+                if let Ok((key, _)) =
+                    RegKey::predef(HKEY_LOCAL_MACHINE).create_subkey(r"SOFTWARE\Regirako\EssentialPack")
+                {
+                    let clean_ver = version.trim_start_matches(['v', 'V']);
+                    if !clean_ver.is_empty() && !clean_ver.eq_ignore_ascii_case("latest") {
+                        let _ = key.set_value("OpenALVersion", &clean_ver);
+                    }
+                }
+
                 send(
                     &i18n_msg(
                         "logOpenalSuccess",
@@ -2271,7 +2280,9 @@ where
 }
 
 fn parse_dotted_ver(s: &str) -> (u32, u32, u32) {
-    let mut it = s.split('.').filter_map(|p| p.parse::<u32>().ok());
+    let mut it = s
+        .split('.')
+        .filter_map(|p| p.trim().parse::<u32>().ok());
     (
         it.next().unwrap_or(0),
         it.next().unwrap_or(0),
@@ -2313,27 +2324,53 @@ fn highest_local_dotnet10_sdk() -> Option<(u32, u32, u32)> {
         .max()
 }
 
-fn has_local_java_jre() -> bool {
+fn parse_java_update_from_version(s: &str) -> Option<u32> {
+    let rx = Regex::new(r"(?i)1\.8\.0_(\d+)").unwrap();
+    rx.captures(s)
+        .and_then(|c| c.get(1))
+        .and_then(|m| m.as_str().parse::<u32>().ok())
+}
+
+fn parse_java_update_from_html(html: &str) -> Option<u32> {
+    let rx = Regex::new(r"(?i)(?:Version|Vers[aã]o)\s+8\s+(?:Update|Atualiza[cç][aã]o)\s+(\d+)").unwrap();
+    rx.captures_iter(html)
+        .filter_map(|c| c.get(1)?.as_str().parse::<u32>().ok())
+        .max()
+}
+
+fn local_java_update_num() -> Option<u32> {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let mut best: Option<u32> = None;
+    let mut bump = |v: u32| {
+        best = Some(best.map_or(v, |cur| cur.max(v)));
+    };
+
     for sub in [
         r"SOFTWARE\JavaSoft\Java Runtime Environment",
         r"SOFTWARE\JavaSoft\JRE",
     ] {
         if let Ok(k) = hklm.open_subkey_with_flags(sub, KEY_READ) {
-            if k.get_value::<String, _>("CurrentVersion").is_ok() {
-                return true;
+            if let Ok(cv) = k.get_value::<String, _>("CurrentVersion") {
+                bump(parse_java_update_from_version(&cv).unwrap_or(0));
+            }
+            for subname in k.enum_keys().flatten() {
+                if let Some(upd) = parse_java_update_from_version(&subname) {
+                    bump(upd);
+                }
             }
         }
     }
+
     let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".to_string());
     if let Ok(entries) = fs::read_dir(PathBuf::from(pf).join("Java")) {
         for e in entries.flatten() {
             if e.path().is_dir() {
-                return true;
+                let name = e.file_name().to_string_lossy().to_string();
+                bump(parse_java_update_from_version(&name).unwrap_or(0));
             }
         }
     }
-    false
+    best
 }
 
 fn parse_vc_latest_triplet(release_body: &str) -> Option<(u32, u32, u32)> {
@@ -2348,23 +2385,62 @@ fn parse_vc_latest_triplet(release_body: &str) -> Option<(u32, u32, u32)> {
         .max()
 }
 
-fn installed_store_app_names() -> HashSet<String> {
-    let ps_cmd = "$names = @('Microsoft.GamingApp','Microsoft.GamingServices','Microsoft.XboxGamingOverlay','Microsoft.XboxGameOverlay','Microsoft.Xbox.TCUI','Microsoft.XboxIdentityProvider','Microsoft.XboxDevices'); Get-AppxPackage | Where-Object { $names -contains $_.Name } | Select-Object -ExpandProperty Name";
+fn probe_local_store_and_openal(read_openal_ver: bool) -> (HashSet<String>, Option<(u32, u32, u32)>) {
+    let openal_snippet = if read_openal_ver {
+        "; foreach ($p in @(\"$env:SystemRoot\\System32\\OpenAL32.dll\", \"$env:SystemRoot\\SysWOW64\\OpenAL32.dll\")) { if (Test-Path $p) { $fv = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($p).FileVersion; if ($fv) { \"OPENAL|$fv\" } } }"
+    } else {
+        ""
+    };
+    let ps_cmd = format!(
+        "$names = @('Microsoft.GamingApp','Microsoft.GamingServices','Microsoft.XboxGamingOverlay','Microsoft.XboxGameOverlay','Microsoft.Xbox.TCUI','Microsoft.XboxIdentityProvider','Microsoft.XboxDevices'); Get-AppxPackage | Where-Object {{ $names -contains $_.Name }} | Select-Object -ExpandProperty Name{openal_snippet}"
+    );
     let res = run_command_hidden(
         "powershell.exe",
-        &["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_cmd],
+        &["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_cmd],
         8_000,
     );
     let mut set = HashSet::new();
+    let mut openal_ver: Option<(u32, u32, u32)> = None;
     if res.code == 0 {
         for line in res.stdout.lines() {
             let t = line.trim();
-            if !t.is_empty() {
+            if t.is_empty() {
+                continue;
+            }
+            if let Some(raw_ver) = t.strip_prefix("OPENAL|") {
+                let parsed = parse_dotted_ver(raw_ver);
+                if parsed != (0, 0, 0) {
+                    openal_ver = Some(openal_ver.map_or(parsed, |cur| cur.max(parsed)));
+                }
+            } else {
                 set.insert(t.to_ascii_lowercase());
             }
         }
     }
-    set
+    (set, openal_ver)
+}
+
+fn resolve_openal_status(
+    has_openal_64: bool,
+    missing_openal_32: bool,
+    dll_ver: Option<(u32, u32, u32)>,
+    recorded_ver: Option<(u32, u32, u32)>,
+    remote_ver: Option<(u32, u32, u32)>,
+) -> &'static str {
+    if !has_openal_64 {
+        return "install";
+    }
+    if missing_openal_32 {
+        return "update";
+    }
+    let effective_local = match (dll_ver, recorded_ver) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    };
+    match (effective_local, remote_ver) {
+        (Some(loc), Some(rem)) if rem > loc => "update",
+        _ => "installed",
+    }
 }
 
 /// Checks local installation status (`installed`, `update`, or `install`) for all 14 runtime/Store packages.
@@ -2382,16 +2458,9 @@ pub fn check_packages_status() -> Value {
         "install"
     };
 
-    // 2. OpenAL 1.1
-    let openal = if system32.join("OpenAL32.dll").exists() {
-        if syswow64.exists() && !syswow64.join("OpenAL32.dll").exists() {
-            "update"
-        } else {
-            "installed"
-        }
-    } else {
-        "install"
-    };
+    // 2. OpenAL 1.1 presence check (version checked against kcat/openal-soft below)
+    let has_openal_64 = system32.join("OpenAL32.dll").exists();
+    let missing_openal_32 = syswow64.exists() && !syswow64.join("OpenAL32.dll").exists();
 
     // 3. .NET Framework 4.8.1 (Release >= 533320)
     let netframework = match hklm
@@ -2422,14 +2491,8 @@ pub fn check_packages_status() -> Value {
         "install"
     };
 
-    // 5. Java JRE
-    let java = if has_local_java_jre() {
-        "installed"
-    } else {
-        "install"
-    };
-
-    // 6. Visual C++ AIO + .NET 10 SDK (optional fast remote check with 4s timeout)
+    // 5. Local versions for Java, Visual C++ AIO, and .NET 10 SDK
+    let local_java = local_java_update_num();
     let vc_x64 = read_vc_runtime_ver(&hklm, r"SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64");
     let vc_x86 = read_vc_runtime_ver(
         &hklm,
@@ -2437,35 +2500,95 @@ pub fn check_packages_status() -> Value {
     );
     let local_dotnet = highest_local_dotnet10_sdk();
 
-    let (remote_vc, remote_dotnet) = if vc_x64.is_some() || local_dotnet.is_some() {
-        if let Ok(fast_client) = build_http_client(4) {
-            let vc_rem = if vc_x64.is_some() {
+    // 6. Probe Store apps + local OpenAL version concurrently with fast (4s) upstream release checks
+    let need_remote = vc_x64.is_some()
+        || local_dotnet.is_some()
+        || (has_openal_64 && !missing_openal_32)
+        || local_java.is_some();
+    let fast_client = if need_remote {
+        build_http_client(4).ok()
+    } else {
+        None
+    };
+
+    let ((store_set, local_openal), remote_vc, remote_dotnet, remote_openal, remote_java) =
+        std::thread::scope(|s| {
+            let store_h = s.spawn(|| probe_local_store_and_openal(has_openal_64));
+            let vc_h = s.spawn(|| {
+                let c = fast_client.as_ref()?;
+                vc_x64?;
                 http_get_github_json(
-                    &fast_client,
+                    c,
                     "https://api.github.com/repos/abbodi1406/vcredist/releases/latest",
                 )
                 .ok()
                 .and_then(|j| j["body"].as_str().and_then(parse_vc_latest_triplet))
-            } else {
-                None
-            };
-            let dn_rem = if local_dotnet.is_some() {
-                http_get_html(
-                    &fast_client,
-                    "https://dotnet.microsoft.com/pt-br/download/dotnet/10.0",
+            });
+            let dn_h = s.spawn(|| {
+                let c = fast_client.as_ref()?;
+                local_dotnet?;
+                http_get_html(c, "https://dotnet.microsoft.com/pt-br/download/dotnet/10.0")
+                    .ok()
+                    .and_then(|html| parse_dotnet_sdk_versions(&html).into_iter().next())
+                    .map(|ver| parse_dotted_ver(&ver))
+            });
+            let oal_h = s.spawn(|| {
+                let c = fast_client.as_ref()?;
+                if !has_openal_64 || missing_openal_32 {
+                    return None;
+                }
+                http_get_github_json(
+                    c,
+                    "https://api.github.com/repos/kcat/openal-soft/releases/latest",
                 )
                 .ok()
-                .and_then(|html| parse_dotnet_sdk_versions(&html).into_iter().next())
-                .map(|s| parse_dotted_ver(&s))
-            } else {
-                None
-            };
-            (vc_rem, dn_rem)
-        } else {
-            (None, None)
-        }
+                .and_then(|j| {
+                    let tag = j["tag_name"].as_str()?.trim_start_matches(['v', 'V']);
+                    let parsed = parse_dotted_ver(tag);
+                    (parsed != (0, 0, 0)).then_some(parsed)
+                })
+            });
+            let java_h = s.spawn(|| {
+                let c = fast_client.as_ref()?;
+                local_java?;
+                http_get_html(c, "https://www.java.com/en/download/manual.jsp")
+                    .ok()
+                    .and_then(|html| parse_java_update_from_html(&html))
+            });
+
+            (
+                store_h.join().unwrap_or_default(),
+                vc_h.join().unwrap_or(None),
+                dn_h.join().unwrap_or(None),
+                oal_h.join().unwrap_or(None),
+                java_h.join().unwrap_or(None),
+            )
+        });
+
+    let recorded_openal = if has_openal_64 && !missing_openal_32 {
+        hklm.open_subkey_with_flags(r"SOFTWARE\Regirako\EssentialPack", KEY_READ)
+            .and_then(|k| k.get_value::<String, _>("OpenALVersion"))
+            .ok()
+            .map(|v| parse_dotted_ver(v.trim_start_matches(['v', 'V'])))
+            .filter(|v| *v != (0, 0, 0))
     } else {
-        (None, None)
+        None
+    };
+
+    let openal = resolve_openal_status(
+        has_openal_64,
+        missing_openal_32,
+        local_openal,
+        recorded_openal,
+        remote_openal,
+    );
+
+    let java = match local_java {
+        None => "install",
+        Some(loc) => match remote_java {
+            Some(rem) if loc > 0 && rem > loc => "update",
+            _ => "installed",
+        },
     };
 
     let vcredist = match (vc_x64, vc_x86) {
@@ -2488,8 +2611,7 @@ pub fn check_packages_status() -> Value {
         },
     };
 
-    // 7. Store apps via single Get-AppxPackage pass
-    let store_set = installed_store_app_names();
+    // 7. Store apps from Get-AppxPackage pass above
     let store_state = |pkg_family: &str| -> &'static str {
         if store_set.contains(&pkg_family.to_ascii_lowercase()) {
             "installed"
@@ -2609,11 +2731,55 @@ mod tests {
     #[test]
     fn parses_vc_triplet_and_dotnet_versions() {
         assert_eq!(parse_dotted_ver("10.0.102"), (10, 0, 102));
+        assert_eq!(parse_dotted_ver("1.25.1.0 "), (1, 25, 1));
         assert_eq!(
             parse_vc_latest_triplet("Updated VC++ 2022 runtime to 14.42.34433.0"),
             Some((14, 42, 34433))
         );
         let html = r#"<a href="/pt-br/download/dotnet/thank-you/sdk-10.0.101-windows-x64-installer"></a><a href="/pt-br/download/dotnet/thank-you/sdk-10.0.103-windows-x64-installer"></a>"#;
         assert_eq!(parse_dotnet_sdk_versions(html), vec!["10.0.103", "10.0.101"]);
+    }
+
+    #[test]
+    fn parses_java_update_versions() {
+        assert_eq!(parse_java_update_from_version("1.8.0_513"), Some(513));
+        assert_eq!(parse_java_update_from_version("jre1.8.0_421"), Some(421));
+        assert_eq!(
+            parse_java_update_from_html("<h4 class=\"sub\">Recommended Version 8 Update 513</h4>"),
+            Some(513)
+        );
+    }
+
+    #[test]
+    fn resolves_openal_status_across_mismatched_arch_dlls() {
+        assert_eq!(
+            resolve_openal_status(false, false, None, None, Some((1, 25, 2))),
+            "install"
+        );
+        assert_eq!(
+            resolve_openal_status(true, true, Some((1, 25, 2)), None, Some((1, 25, 2))),
+            "update"
+        );
+        // 1.25.1 installed on both x64 and x86 while 1.25.2 is released -> update
+        assert_eq!(
+            resolve_openal_status(true, false, Some((1, 25, 1)), None, Some((1, 25, 2))),
+            "update"
+        );
+        // Upstream zip 1.25.2 left Win64 OpenAL32.dll at 1.25.1 while Win32 is 1.25.2 -> max yields 1.25.2 -> installed
+        assert_eq!(
+            resolve_openal_status(true, false, Some((1, 25, 2)), None, Some((1, 25, 2))),
+            "installed"
+        );
+        // Recorded tag fallback protects against releases where both DLL headers stay stale
+        assert_eq!(
+            resolve_openal_status(
+                true,
+                false,
+                Some((1, 25, 1)),
+                Some((1, 25, 2)),
+                Some((1, 25, 2))
+            ),
+            "installed"
+        );
     }
 }
