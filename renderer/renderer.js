@@ -4,6 +4,7 @@ const tabs = document.querySelectorAll('.tab');
 let currentLang = 'pt';
 let isInstalling = false;
 let isUpdating = false;
+let isUpdatingAll = false;
 let powerPlanMode = 'balanced';
 let visualFxMode = 'default';
 let guideStep = 1;
@@ -217,6 +218,10 @@ function applyLang(lang) {
 
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     if (el.dataset.task && el.disabled) return;
+    if (el.id === 'update-all-runtimes-btn' && isUpdatingAll) {
+      el.textContent = t('updatingAllRuntimes');
+      return;
+    }
     el.textContent = t(el.dataset.i18n);
   });
 
@@ -418,6 +423,7 @@ function setGlobalInstallLock(locked) {
   isInstalling = locked;
   const selectors = [
     '[data-install]',
+    '#update-all-runtimes-btn',
     '[data-task]',
     '[data-clear]',
     '[data-tutorial]',
@@ -433,9 +439,8 @@ function setGlobalInstallLock(locked) {
     document.querySelectorAll(sel).forEach((btn) => {
       if (
         !locked &&
-        btn.dataset?.install &&
-        isAnalyzingPackages &&
-        btn.dataset.state === 'analyzing'
+        ((btn.dataset?.install && isAnalyzingPackages && btn.dataset.state === 'analyzing') ||
+          (btn.id === 'update-all-runtimes-btn' && isAnalyzingPackages))
       ) {
         btn.disabled = true;
       } else {
@@ -471,41 +476,105 @@ function appendInstallNotice(containerId, extraText) {
   scrollLogToBottom(containerId);
 }
 
+async function installSinglePackage(pkg) {
+  notifiedPackages.delete(pkg);
+  setCardState(pkg, 'downloading');
+  appendLog('runtimes-log', '', 'info', null, {
+    prefix: '\n> ',
+    key: 'logInstallPkgHeader',
+    vars: { pkg }
+  });
+  appendInstallNotice('runtimes-log');
+  scrollLogToBottom('runtimes-log');
+  startSpinner('runtimes-log');
+  try {
+    const res = await window.api.installPackage(pkg);
+    stopSpinner('runtimes-log');
+    if (res && res.ok) {
+      setCardState(pkg, 'done');
+      notifyOnce(pkg);
+      return true;
+    }
+    setCardState(pkg, 'error');
+    return false;
+  } catch (err) {
+    stopSpinner('runtimes-log');
+    appendLog('runtimes-log', '', 'error', null, {
+      key: 'unexpectedError',
+      vars: { msg: err.message }
+    });
+    setCardState(pkg, 'error');
+    return false;
+  }
+}
+
 document.querySelectorAll('[data-install]').forEach((btn) => {
   btn.addEventListener('click', async () => {
     if (isInstalling || isAnalyzingPackages || btn.dataset.state === 'analyzing') return;
     const pkg = btn.dataset.install;
-    notifiedPackages.delete(pkg);
     try {
       setGlobalInstallLock(true);
-      setCardState(pkg, 'downloading');
-      appendLog('runtimes-log', '', 'info', null, {
-        prefix: '\n> ',
-        key: 'logInstallPkgHeader',
-        vars: { pkg }
-      });
-      appendInstallNotice('runtimes-log');
-      scrollLogToBottom('runtimes-log');
-      startSpinner('runtimes-log');
-      const res = await window.api.installPackage(pkg);
-      stopSpinner('runtimes-log');
-      if (res && res.ok) {
-        setCardState(pkg, 'done');
-        notifyOnce(pkg);
-      } else {
-        setCardState(pkg, 'error');
-      }
-    } catch (err) {
-      stopSpinner('runtimes-log');
-      appendLog('runtimes-log', '', 'error', null, {
-        key: 'unexpectedError',
-        vars: { msg: err.message }
-      });
-      setCardState(pkg, 'error');
+      await installSinglePackage(pkg);
     } finally {
       setGlobalInstallLock(false);
     }
   });
+});
+
+document.getElementById('update-all-runtimes-btn')?.addEventListener('click', async () => {
+  const btn = document.getElementById('update-all-runtimes-btn');
+  if (!btn || isInstalling || isAnalyzingPackages || isUpdatingAll) return;
+
+  const allBtns = Array.from(document.querySelectorAll('#tab-runtimes [data-install]'));
+  const seen = new Set();
+  const orderedPkgs = allBtns
+    .map((b) => b.dataset.install)
+    .filter((pkg) => {
+      if (!pkg || seen.has(pkg)) return false;
+      seen.add(pkg);
+      return true;
+    });
+
+  const toProcess = orderedPkgs.filter((pkg) => packageStatuses[pkg] !== 'installed');
+  const skippedCount = orderedPkgs.length - toProcess.length;
+
+  if (toProcess.length === 0) {
+    appendLog('runtimes-log', '', 'success', null, {
+      key: 'logUpdateAllNone'
+    });
+    scrollLogToBottom('runtimes-log');
+    return;
+  }
+
+  isUpdatingAll = true;
+  setGlobalInstallLock(true);
+  btn.textContent = t('updatingAllRuntimes');
+
+  appendLog('runtimes-log', '', 'info', null, {
+    key: 'logUpdateAllStart',
+    vars: { count: toProcess.length, skipped: skippedCount }
+  });
+  scrollLogToBottom('runtimes-log');
+
+  let okCount = 0;
+  let failCount = 0;
+
+  try {
+    for (const pkg of toProcess) {
+      const ok = await installSinglePackage(pkg);
+      if (ok) okCount++;
+      else failCount++;
+    }
+    appendLog('runtimes-log', '', failCount > 0 ? 'progress' : 'success', null, {
+      key: 'logUpdateAllSummary',
+      vars: { ok: okCount, skipped: skippedCount, fail: failCount }
+    });
+    scrollLogToBottom('runtimes-log');
+  } finally {
+    isUpdatingAll = false;
+    setGlobalInstallLock(false);
+    btn.textContent = t('updateAllRuntimes');
+  }
 });
 
 document.querySelectorAll('[data-url]').forEach((btn) => {
@@ -1091,6 +1160,8 @@ async function hydratePackagesStatus() {
     isAnalyzingPackages = false;
     stopAnalyzingAnimation();
     refreshAllPackageButtons();
+    const updateAllBtn = document.getElementById('update-all-runtimes-btn');
+    if (updateAllBtn) updateAllBtn.disabled = isInstalling || isUpdatingAll;
   }
 }
 
@@ -1106,7 +1177,6 @@ async function init() {
   hydratePackagesStatus();
 
   currentAppVersion = await window.api.getVersion();
-  document.getElementById('current-version').textContent = `v${currentAppVersion}`;
   refreshUpdateStatusText();
 
   try {

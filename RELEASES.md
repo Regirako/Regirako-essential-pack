@@ -1,3 +1,10 @@
+# v1.1.2 - Botão Atualizar tudo em Essenciais e cabeçalho simplificado
+
+## Novidades desta versão
+
+- **Cabeçalho superior simplificado:** removida a etiqueta de versão ao lado dos idiomas (`PT · EN · ES · RU`), mantendo a versão atual exibida de forma centralizada na faixa inferior de status e atualizações.
+- **Botão `Atualizar tudo` na aba Essenciais:** adicionado botão na barra superior da aba *Essenciais* (traduzido em PT, EN, ES e RU) para instalar ou atualizar sequencialmente, um por vez, todos os componentes pendentes — pulando automaticamente os que já estão instalados e atualizados.
+
 # v1.1.1 - Novo ícone, tela cheia dinâmica, status Analisando e correção do OpenAL
 
 ## Novidades desta versão
